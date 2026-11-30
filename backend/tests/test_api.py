@@ -4,10 +4,32 @@ import pytest
 from fastapi.testclient import TestClient
 
 from accessscan import __version__
+from accessscan.fetcher import BlockedURLError, FetchError, FetchResult
 from accessscan.main import app
 from accessscan.models import SNIPPET_MAX_CHARS, Issue, Severity
 
 client = TestClient(app)
+
+PAGE = "<!doctype html><html lang='en'><head><title>About</title></head><body></body></html>"
+
+
+def _serve(monkeypatch, html=PAGE, url="https://example.com/about"):
+    """Replace the fetcher with one that returns `html`.
+
+    The real fetcher has its own suite in test_fetcher.py; these tests cover how the API
+    translates its outcomes, so the network layer is substituted wholesale.
+    """
+    monkeypatch.setattr(
+        "accessscan.main.fetch",
+        lambda _requested: FetchResult(url=url, content_type="text/html", html=html),
+    )
+
+
+def _fail(monkeypatch, error):
+    def raise_it(_requested):
+        raise error
+
+    monkeypatch.setattr("accessscan.main.fetch", raise_it)
 
 
 def test_health_reports_ok_and_version():
@@ -16,7 +38,8 @@ def test_health_reports_ok_and_version():
     assert response.json() == {"status": "ok", "version": __version__}
 
 
-def test_scans_returns_a_report_shaped_body():
+def test_scans_returns_a_report_shaped_body(monkeypatch):
+    _serve(monkeypatch)
     response = client.post("/scans", json={"url": "https://example.com/about"})
     assert response.status_code == 200
 
@@ -27,6 +50,28 @@ def test_scans_returns_a_report_shaped_body():
     assert body["issues"] == []
     assert body["id"]
     assert body["counts"] == {"critical": 0, "serious": 0, "moderate": 0, "minor": 0}
+
+
+def test_scans_reports_the_url_it_actually_landed_on(monkeypatch):
+    # After a redirect the report must name the final page, not what the user typed.
+    _serve(monkeypatch, url="https://www.example.org/final")
+    body = client.post("/scans", json={"url": "https://example.com/start"}).json()
+    assert body["url"] == "https://www.example.org/final"
+    assert body["host"] == "www.example.org"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        BlockedURLError("10.0.0.5 is not a public internet address."),
+        FetchError("https://example.com/ returned HTTP 404."),
+    ],
+)
+def test_scans_maps_fetch_problems_to_400_with_the_reason(monkeypatch, error):
+    _fail(monkeypatch, error)
+    response = client.post("/scans", json={"url": "https://example.com/"})
+    assert response.status_code == 400
+    assert response.json()["detail"] == str(error)
 
 
 @pytest.mark.parametrize("payload", [{}, {"url": ""}, {"url": "x" * 2049}])
