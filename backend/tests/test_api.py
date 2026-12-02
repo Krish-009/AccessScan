@@ -10,7 +10,10 @@ from accessscan.models import SNIPPET_MAX_CHARS, Issue, Severity
 
 client = TestClient(app)
 
-PAGE = "<!doctype html><html lang='en'><head><title>About</title></head><body></body></html>"
+PAGE = (
+    "<!doctype html><html lang='en'><head><title>About</title></head>"
+    "<body><h1>About</h1></body></html>"
+)
 
 
 def _serve(monkeypatch, html=PAGE, url="https://example.com/about"):
@@ -50,6 +53,21 @@ def test_scans_returns_a_report_shaped_body(monkeypatch):
     assert body["issues"] == []
     assert body["id"]
     assert body["counts"] == {"critical": 0, "serious": 0, "moderate": 0, "minor": 0}
+
+
+def test_scans_serialises_the_issues_the_rules_found(monkeypatch):
+    # Compliant apart from the one image, so the image is the only issue.
+    _serve(monkeypatch, html=PAGE.replace("</h1>", '</h1><img src="/a.png">'))
+    body = client.post("/scans", json={"url": "https://example.com/"}).json()
+
+    assert body["counts"] == {"critical": 1, "serious": 0, "moderate": 0, "minor": 0}
+    issue = body["issues"][0]
+    assert issue["rule_id"] == "image-alt"
+    assert issue["severity"] == "critical"
+    assert issue["wcag"] == "1.1.1"
+    assert issue["wcag_url"].endswith("non-text-content.html")
+    assert "/a.png" in issue["snippet"]
+    assert issue["fix"]
 
 
 def test_scans_reports_the_url_it_actually_landed_on(monkeypatch):

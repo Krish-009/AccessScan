@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accessible example page</title>
+</head>
+<body>
+  <h1>Accessible example page</h1>
+
+  <h2>Images</h2>
+  <img src="/cat.png" alt="A tabby cat asleep on a windowsill">
+  <img src="/divider.png" alt="">
+
+  <h2>Links</h2>
+  <a href="/annual-report-2026">Read the 2026 annual report</a>
+  <a href="/"><img src="/logo.png" alt="Return to the home page"></a>
+
+  <h2>Search</h2>
+  <form action="/search">
+    <label for="query">Search terms</label>
+    <input id="query" name="q" type="search" placeholder="e.g. accessibility">
+
+    <label>Country
+      <select name="country"><option>United Kingdom</option></select>
+    </label>
+
+    <label for="notes">Notes</label>
+    <textarea id="notes" name="notes"></textarea>
+
+    <button type="submit">Search</button>
+    <input type="image" src="/go.png" alt="Run the search">
+  </form>
+
+  <h3>Embedded media</h3>
+  <iframe src="/widget" title="Office location map"></iframe>
+  <video controls>
+    <source src="/intro.mp4" type="video/mp4">
+    <track kind="captions" src="/intro.en.vtt" srclang="en" label="English">
+  </video>
+
+  <h3>Opening hours</h3>
+  <table>
+    <caption>Opening hours by day</caption>
+    <thead>
+      <tr><th scope="col">Day</th><th scope="col">Hours</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Monday</td><td>09:00-17:00</td></tr>
+    </tbody>
+  </table>
+</body>
+</html>

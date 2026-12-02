@@ -6,10 +6,33 @@ reaching the real resolver, so the suite can never make a live network call by a
 
 import ipaddress
 import socket
+from pathlib import Path
 
 import pytest
+from bs4 import BeautifulSoup
 
 PUBLIC_IP = "93.184.216.34"
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture
+def run_rule():
+    """Run one rule against an HTML snippet and return the issues it yields."""
+
+    def _run(rule_fn, html):
+        return list(rule_fn(BeautifulSoup(html, "lxml")))
+
+    return _run
+
+
+@pytest.fixture
+def fixture_html():
+    """Read a whole-page fixture from tests/fixtures/."""
+
+    def _read(name):
+        return (FIXTURES / name).read_text(encoding="utf-8")
+
+    return _read
 
 
 @pytest.fixture

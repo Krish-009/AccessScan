@@ -1,0 +1,129 @@
+"""Rule registry and the helpers every rule shares.
+
+A rule is a function that takes the parsed page and yields `Issue`s. Registration is by
+decorator so adding a rule is a one-line change and no central list can fall out of sync
+with the modules that exist.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Iterator
+from html import escape
+
+from bs4 import BeautifulSoup, Tag
+
+from accessscan.models import Issue
+
+RuleFn = Callable[[BeautifulSoup], Iterator[Issue]]
+
+REGISTRY: list[RuleFn] = []
+
+_WHITESPACE = re.compile(r"\s+")
+_EDGE_PUNCTUATION = re.compile(r"^[^\w]+|[^\w]+$")
+
+
+def rule(fn: RuleFn) -> RuleFn:
+    """Register a rule. Scan order follows registration order."""
+    REGISTRY.append(fn)
+    return fn
+
+
+def normalise(text: str | None) -> str:
+    """Collapse whitespace the way a screen reader would when announcing a name."""
+    if not text:
+        return ""
+    return _WHITESPACE.sub(" ", text.replace("\xa0", " ")).strip()
+
+
+def is_hidden_from_assistive_tech(element: Tag) -> bool:
+    """True if the element is explicitly removed from the accessibility tree.
+
+    Such elements are not announced at all, so naming rules do not apply to them and
+    flagging one would be a false positive.
+    """
+    return element.get("aria-hidden") == "true" or element.has_attr("hidden")
+
+
+def is_decorative(element: Tag) -> bool:
+    """True if the element is explicitly marked as presentational."""
+    return (element.get("role") or "").strip().lower() in {"presentation", "none"}
+
+
+def labelledby_text(element: Tag, soup: BeautifulSoup) -> str:
+    """Text of the elements `aria-labelledby` points at.
+
+    A reference to an id that is not on the page yields no name, which is the whole point
+    of resolving it rather than treating the attribute's presence as sufficient.
+    """
+    names = []
+    for target_id in (element.get("aria-labelledby") or "").split():
+        target = soup.find(id=target_id)
+        if target is not None:
+            names.append(normalise(target.get_text()))
+    return normalise(" ".join(name for name in names if name))
+
+
+def accessible_name(element: Tag, soup: BeautifulSoup) -> str:
+    """Approximate the accessible name of an interactive element.
+
+    Not a full implementation of the ARIA accessible-name computation — that needs CSS and
+    a layout engine. The rules only ask whether a name exists, so the order below is for
+    producing a readable name in the report, not for spec-accurate precedence.
+    """
+    referenced = labelledby_text(element, soup)
+    if referenced:
+        return referenced
+
+    aria_label = normalise(element.get("aria-label"))
+    if aria_label:
+        return aria_label
+
+    if element.name in {"input", "button"}:
+        value = normalise(element.get("value"))
+        if value:
+            return value
+
+    text = normalise(element.get_text())
+    if text:
+        return text
+
+    for image in element.find_all("img"):
+        alt = normalise(image.get("alt"))
+        if alt:
+            return alt
+
+    return normalise(element.get("title"))
+
+
+def strip_edge_punctuation(text: str) -> str:
+    """"Click here!" -> "click here", so decoration does not hide a vague label."""
+    return _EDGE_PUNCTUATION.sub("", text.lower())
+
+
+def snippet_of(element: Tag) -> str:
+    """The offending markup. `Issue` truncates it to 200 characters."""
+    return str(element)
+
+
+def opening_tag_of(element: Tag) -> str:
+    """`<html lang="">` alone, for issues about a page-level element.
+
+    `snippet_of` would serialise the element's whole subtree — for `<html>` or `<body>`,
+    the entire page — only for `Issue` to throw all but 200 characters away.
+    """
+    attributes = []
+    for name, value in element.attrs.items():
+        text = " ".join(value) if isinstance(value, list) else value
+        attributes.append(f' {name}="{escape(text, quote=True)}"')
+    return f"<{element.name}{''.join(attributes)}>"
+
+
+def page_root(soup: BeautifulSoup) -> Tag | None:
+    """The `<html>` element, or None for an empty document.
+
+    The parser synthesises `<html>` for any non-blank input, even a bare fragment, so this
+    is None only when there was no markup at all. Page-level rules judge nothing then:
+    there is no page to have a language, a title, or a heading.
+    """
+    return soup.find("html")

@@ -17,6 +17,7 @@ from fastapi import FastAPI, HTTPException
 from accessscan import __version__
 from accessscan.fetcher import FetchError, fetch
 from accessscan.models import ScanReport, ScanRequest
+from accessscan.scanner import scan
 
 app = FastAPI(
     title="AccessScan",
@@ -32,10 +33,9 @@ def health() -> dict[str, str]:
 
 @app.post("/scans")
 def create_scan(request: ScanRequest) -> ScanReport:
-    """Fetch a page and report on it.
+    """Fetch a page and report the accessibility issues on it.
 
-    The fetch is real; the rules are not yet, so `issues` is always empty and `score` is
-    always 100 until M3 and M6 land.
+    `score` is hard-coded to 100 until the scoring model lands in M6; `issues` is real.
     """
     started = time.perf_counter()
     try:
@@ -44,6 +44,7 @@ def create_scan(request: ScanRequest) -> ScanReport:
         # Both BlockedURLError and FetchError are the caller's problem, not ours: they gave
         # us a URL we will not or cannot fetch.
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    issues = scan(page.html)
     duration_ms = int((time.perf_counter() - started) * 1000)
 
     return ScanReport(
@@ -53,5 +54,5 @@ def create_scan(request: ScanRequest) -> ScanReport:
         score=100,
         duration_ms=duration_ms,
         created_at=datetime.now(UTC),
-        issues=[],
+        issues=issues,
     )
