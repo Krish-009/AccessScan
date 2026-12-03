@@ -110,9 +110,7 @@ def _fetch_following_redirects(client: httpx.Client, url: str) -> FetchResult:
                 if httpx.codes.is_redirect(response.status_code):
                     location = response.headers.get("location")
                     if not location:
-                        raise FetchError(
-                            f"{current} returned a redirect with no Location header."
-                        )
+                        raise FetchError(f"{current} returned a redirect with no Location header.")
                     current = urljoin(current, location)
                     continue
                 return _read_html(response, current)

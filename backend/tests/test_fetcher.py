@@ -23,8 +23,7 @@ from accessscan.fetcher import (
 
 PUBLIC_IP = "93.184.216.34"
 HTML = (
-    b"<!doctype html><html lang='en'><head><title>Hi</title></head>"
-    b"<body><p>Hello</p></body></html>"
+    b"<!doctype html><html lang='en'><head><title>Hi</title></head><body><p>Hello</p></body></html>"
 )
 HTML_HEADERS = {"content-type": "text/html; charset=utf-8"}
 

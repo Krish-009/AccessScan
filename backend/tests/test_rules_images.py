@@ -60,11 +60,34 @@ def test_reports_every_offending_image(run_rule):
     assert "/c.png" in issues[1].snippet
 
 
-def test_empty_alt_on_an_image_input_is_currently_treated_as_a_pass(run_rule):
-    """Documents a literal reading of the spec that is probably wrong.
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<input type="image" src="/go.png" alt="">',
+        '<input type="image" src="/go.png" alt="   ">',
+        '<INPUT TYPE="IMAGE" src="/go.png" ALT="">',
+    ],
+)
+def test_empty_alt_on_an_image_input_fails_because_it_is_a_button(run_rule, html):
+    """An image input is a submit button, so alt="" leaves it unnamed, not decorative (D21)."""
+    [issue] = run_rule(images_rule, html)
+    assert issue.severity == Severity.CRITICAL
+    assert "button" in issue.message
+    # The <img> advice (use alt="" if decorative) would be wrong for a button.
+    assert 'alt=""' in issue.fix and "not enough" in issue.fix
 
-    The spec says `alt=""` passes, without carving out image inputs. But an image input is
-    a submit button, and "decorative" is meaningless for a control: this markup is an
-    unlabelled button. Flagged for the owner rather than changed unilaterally.
-    """
-    assert run_rule(images_rule, '<input type="image" src="/go.png" alt="">') == []
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<input type="image" src="/go.png" alt="" aria-label="Search">',
+        '<input type="image" src="/go.png" alt="" aria-labelledby="l"><span id="l">Search</span>',
+    ],
+)
+def test_an_image_input_with_empty_alt_but_an_aria_name_passes(run_rule, html):
+    assert run_rule(images_rule, html) == []
+
+
+def test_empty_alt_on_an_img_still_passes(run_rule):
+    # Only image *inputs* changed under D21; a decorative <img> is still correct markup.
+    assert run_rule(images_rule, '<img src="/divider.png" alt="">') == []

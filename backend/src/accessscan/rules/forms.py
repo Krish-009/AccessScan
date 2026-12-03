@@ -18,7 +18,7 @@ from accessscan.rules.registry import (
 RULE_ID = "form-label"
 WCAG = "1.3.1"
 FIX = (
-    "Add a <label for=\"...\"> pointing at the control's id, wrap the control in a <label>, "
+    'Add a <label for="..."> pointing at the control\'s id, wrap the control in a <label>, '
     "or give it an aria-label. A placeholder is not a label: it disappears as soon as the "
     "user types and many screen readers never announce it."
 )

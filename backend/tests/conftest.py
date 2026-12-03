@@ -1,18 +1,108 @@
 """Shared fixtures.
 
-The `dns` fixture fails closed: a host no test registered raises `gaierror` rather than
+Two fixtures fail closed. With `dns`, a host no test registered raises `gaierror` instead of
 reaching the real resolver, so the suite can never make a live network call by accident.
+With `_app_database` (autouse), the app talks to the test database in every test, so no
+test can reach the database in DATABASE_URL.
 """
 
 import ipaddress
+import os
 import socket
 from pathlib import Path
 
 import pytest
+from alembic import command
+from alembic.config import Config
 from bs4 import BeautifulSoup
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from accessscan.db import Base, get_session, make_engine, normalise_url
+from accessscan.main import app
 
 PUBLIC_IP = "93.184.216.34"
 FIXTURES = Path(__file__).parent / "fixtures"
+ALEMBIC_INI = Path(__file__).parents[1] / "alembic.ini"
+# An empty PostgreSQL database the suite may wipe, e.g. one from docker-compose (D32).
+TEST_DATABASE_URL_ENV = "TEST_DATABASE_URL"
+
+
+@pytest.fixture(scope="session")
+def alembic_config():
+    """Make an Alembic config that runs on `connection` or `url`, never on DATABASE_URL."""
+
+    def _config(*, connection=None, url=None):
+        config = Config(str(ALEMBIC_INI))
+        config.attributes["configure_logger"] = False  # leave pytest's logging alone
+        if connection is not None:
+            config.attributes["connection"] = connection
+        if url is not None:
+            config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+        return config
+
+    return _config
+
+
+@pytest.fixture(scope="session")
+def _migrated_engine(alembic_config):
+    """One database for the whole run. `alembic upgrade head` builds its schema, so every
+    test runs on the schema the migration actually builds.
+
+    By default this is an in-memory SQLite database. When TEST_DATABASE_URL is set, it is
+    that PostgreSQL database instead.
+    """
+    url = os.environ.get(TEST_DATABASE_URL_ENV)
+    if url:
+        engine = make_engine(normalise_url(url))
+    else:
+        # StaticPool keeps one connection, which is the in-memory database itself.
+        # check_same_thread=False, because FastAPI runs the handlers on worker threads.
+        engine = make_engine(
+            "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+        )
+    with engine.begin() as connection:
+        config = alembic_config(connection=connection)
+        command.downgrade(config, "base")  # a reused PostgreSQL database starts empty
+        command.upgrade(config, "head")
+    yield engine
+    engine.dispose()
+
+
+@pytest.fixture
+def db_engine(_migrated_engine):
+    """The test database, emptied again after each test."""
+    yield _migrated_engine
+    with _migrated_engine.begin() as connection:
+        for table in reversed(Base.metadata.sorted_tables):
+            connection.execute(table.delete())
+
+
+@pytest.fixture
+def db_sessions(db_engine):
+    """Session factory for the test database.
+
+    Open a new session for each step. A read in the same session as the write could be
+    answered from the identity map, without querying the database at all.
+    """
+    return sessionmaker(db_engine, expire_on_commit=False)
+
+
+@pytest.fixture
+def db_session(db_sessions):
+    with db_sessions() as session:
+        yield session
+
+
+@pytest.fixture(autouse=True)
+def _app_database(db_sessions):
+    def override():
+        with db_sessions() as session:
+            yield session
+
+    app.dependency_overrides[get_session] = override
+    yield
+    app.dependency_overrides.pop(get_session, None)
 
 
 @pytest.fixture

@@ -49,7 +49,7 @@ def test_scans_returns_a_report_shaped_body(monkeypatch):
     body = response.json()
     assert body["url"] == "https://example.com/about"
     assert body["host"] == "example.com"
-    assert 0 <= body["score"] <= 100
+    assert body["score"] == 100  # PAGE is compliant
     assert body["issues"] == []
     assert body["id"]
     assert body["counts"] == {"critical": 0, "serious": 0, "moderate": 0, "minor": 0}
@@ -61,6 +61,7 @@ def test_scans_serialises_the_issues_the_rules_found(monkeypatch):
     body = client.post("/scans", json={"url": "https://example.com/"}).json()
 
     assert body["counts"] == {"critical": 1, "serious": 0, "moderate": 0, "minor": 0}
+    assert body["score"] == 82  # one critical issue (D28 worked example)
     issue = body["issues"][0]
     assert issue["rule_id"] == "image-alt"
     assert issue["severity"] == "critical"

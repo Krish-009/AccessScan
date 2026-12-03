@@ -83,3 +83,19 @@ class ScanReport(BaseModel):
             severity.value: sum(1 for issue in self.issues if issue.severity == severity)
             for severity in Severity
         }
+
+
+class HistoryEntry(BaseModel):
+    """One scan in a site's history: enough to plot it and to link to the full report."""
+
+    id: str
+    url: str
+    score: int = Field(ge=0, le=100)
+    created_at: datetime
+
+
+class SiteHistory(BaseModel):
+    """Body of `GET /sites/{host}/history`, newest scan first."""
+
+    host: str
+    scans: list[HistoryEntry]

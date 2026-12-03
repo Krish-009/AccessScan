@@ -22,6 +22,10 @@ FIX = (
     "Add an alt attribute describing what the image conveys. If the image is purely "
     'decorative, use alt="" so screen readers skip it.'
 )
+FIX_BUTTON = (
+    'Give the image button an alt attribute that says what it does, such as alt="Search". '
+    'Unlike an <img>, a button is never decorative, so alt="" is not enough.'
+)
 
 
 @rule
@@ -31,9 +35,15 @@ def images_have_a_text_alternative(soup: BeautifulSoup) -> Iterator[Issue]:
             continue
         if is_hidden_from_assistive_tech(element) or is_decorative(element):
             continue
-        # alt="" is a deliberate "this image carries no meaning" and is correct markup,
-        # so only a missing attribute with no ARIA fallback is a failure.
-        if element.has_attr("alt"):
+        is_button = element.name == "input"
+        if is_button:
+            # An image input is a submit button, so "decorative" is meaningless: its alt is
+            # its label and must say what it does. alt="" leaves a nameless button (D21).
+            if normalise(element.get("alt")):
+                continue
+        # On an <img>, alt="" is a deliberate "this image carries no meaning" and is
+        # correct markup, so only a missing attribute is a failure.
+        elif element.has_attr("alt"):
             continue
         if normalise(element.get("aria-label")) or labelledby_text(element, soup):
             continue
@@ -42,7 +52,12 @@ def images_have_a_text_alternative(soup: BeautifulSoup) -> Iterator[Issue]:
             rule_id=RULE_ID,
             wcag=WCAG,
             severity=Severity.CRITICAL,
-            message="Image has no alt attribute, so its meaning is lost to screen readers.",
+            message=(
+                "Image button has no alt text, so screen readers announce it as a button "
+                "without saying what it does."
+                if is_button
+                else "Image has no alt attribute, so its meaning is lost to screen readers."
+            ),
             snippet=snippet_of(element),
-            fix=FIX,
+            fix=FIX_BUTTON if is_button else FIX,
         )

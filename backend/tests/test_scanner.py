@@ -1,8 +1,10 @@
 """The rule engine: registration, single parse, and whole-page behaviour."""
 
+import pytest
+
 from accessscan.models import SNIPPET_MAX_CHARS, Severity
 from accessscan.rules import REGISTRY
-from accessscan.scanner import scan
+from accessscan.scanner import DOCUMENT_END_TAGS, scan
 
 RULE_COUNT = 12
 
@@ -83,3 +85,33 @@ def test_malformed_html_does_not_crash_the_scan():
 
 def test_an_empty_document_reports_nothing():
     assert scan("") == []
+
+
+def test_markup_after_the_closing_html_tag_is_scanned(fixture_html):
+    """Browsers render what follows </html>, so the scan must see it too (D29)."""
+    issues = scan(fixture_html("after_html_end.html"))
+    assert sorted(issue.rule_id for issue in issues) == ["frame-title", "image-alt"]
+    assert any("/pixel.gif" in issue.snippet for issue in issues)
+
+
+COMPLIANT_HEAD = "<html lang='en'><head><title>t</title></head><body><h1>x</h1>"
+
+
+@pytest.mark.parametrize(
+    "ending",
+    [
+        "</body></html>",
+        "</BODY></HTML>",
+        "</body ></html >",
+        "</html>",
+        "</body>",
+    ],
+)
+def test_every_spelling_of_the_end_tags_is_handled(ending):
+    issues = scan(COMPLIANT_HEAD + ending + "<img src='/late.png'>")
+    assert [issue.rule_id for issue in issues] == ["image-alt"]
+
+
+@pytest.mark.parametrize("tag", ["</body-copy>", "</html-fragment>", "</bodyx>", "<body>"])
+def test_only_the_real_document_end_tags_are_removed(tag):
+    assert DOCUMENT_END_TAGS.search(tag) is None

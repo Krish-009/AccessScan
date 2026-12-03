@@ -97,7 +97,7 @@ def accessible_name(element: Tag, soup: BeautifulSoup) -> str:
 
 
 def strip_edge_punctuation(text: str) -> str:
-    """"Click here!" -> "click here", so decoration does not hide a vague label."""
+    """ "Click here!" -> "click here", so decoration does not hide a vague label."""
     return _EDGE_PUNCTUATION.sub("", text.lower())
 
 
