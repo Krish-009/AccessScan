@@ -1,4 +1,5 @@
-# CI (D41): static checks, the test suite on SQLite and PostgreSQL, and the Docker stack.
+# CI (D41): static checks, the test suite on SQLite and PostgreSQL, the Docker stack,
+# and the front end (D42).
 name: CI
 
 on:
@@ -22,6 +23,7 @@ defaults:
 
 env:
   PYTHON_VERSION: "3.12"  # D3
+  NODE_VERSION: "24"  # D42: the same major as local development; node --test strips types
   PIP_DISABLE_PIP_VERSION_CHECK: "1"
 
 jobs:
@@ -132,3 +134,37 @@ jobs:
       - name: Stop
         if: always()
         run: docker compose down --volumes
+
+  frontend:
+    name: Front end (lint, typecheck, tests, build, audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install
+        # Exactly the lockfile; fails if package.json and the lock disagree.
+        run: npm ci
+      - name: ESLint
+        run: npm run lint
+      - name: TypeScript
+        run: npm run typecheck
+      - name: Tests
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: npm audit (what the app ships)
+        run: npm audit --omit=dev
+      - name: npm audit (everything installed, dev tools included)
+        run: npm audit

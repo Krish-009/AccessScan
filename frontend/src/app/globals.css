@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+/* Tailwind's default sans stack is the system UI font: no web font to download (D42). */
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  /* One visible, high-contrast focus ring for every focusable element. */
+  :focus-visible {
+    outline: 3px solid var(--color-blue-700);
+    outline-offset: 2px;
+  }
+
+  /* Elements given focus by code (skip-link target, the report heading after a scan) are
+     not interactive, so they get no ring. */
+  [tabindex="-1"]:focus {
+    outline: none;
+  }
+}
