@@ -1,0 +1,37 @@
+# Exact runtime versions for the Docker image (D39), resolved on python:3.12-slim (linux).
+# pyproject.toml keeps the loose ranges; this file pins what the image installs.
+# Regenerate after changing dependencies: from backend/, in a POSIX shell (Linux, macOS,
+# WSL), with Docker running:
+#   docker run --rm -v "${PWD}:/src:ro" python:3.12-slim sh -c "mkdir /tmp/b && cp -r /src/pyproject.toml /src/src /tmp/b/ && pip install -q --root-user-action=ignore /tmp/b && pip freeze --exclude-editable | grep -viE '^accessscan( |=|@)'"
+alembic==1.20.1
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+beautifulsoup4==4.15.0
+certifi==2026.11.20
+click==8.5.1
+fastapi==0.165.0
+h11==0.16.0
+httpcore==1.0.9
+httptools==0.9.0
+httpx==0.29.0
+idna==3.20
+lxml==6.2.1
+Mako==1.4.3
+MarkupSafe==3.0.4
+opentelemetry-api==1.45.3
+psycopg==3.3.9
+psycopg-binary==3.3.9
+pydantic==2.14.4
+pydantic_core==2.50.5
+python-dotenv==1.2.4
+PyYAML==6.0.4
+soupsieve==4.1.4
+SQLAlchemy==2.1.9
+starlette==1.10.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+uvicorn==0.55.0
+uvloop==0.23.0
+watchfiles==1.3.0
+websockets==17.4

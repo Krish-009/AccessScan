@@ -1,0 +1,16 @@
+# Only what the image needs: requirements.lock, pyproject.toml, src/, alembic.ini, migrations/.
+.venv/
+venv/
+tests/
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+*.db
+.env
+.env.*
+Dockerfile
+.dockerignore
