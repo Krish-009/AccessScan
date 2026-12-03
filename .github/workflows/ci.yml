@@ -1,0 +1,134 @@
+# CI (D41): static checks, the test suite on SQLite and PostgreSQL, and the Docker stack.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege: CI only reads the repository.
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: backend
+
+env:
+  PYTHON_VERSION: "3.12"  # D3
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  checks:
+    name: Lint, security scan, dependency audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Actions are pinned to commit SHAs: a moved tag cannot change what runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/pyproject.toml
+            backend/requirements.lock
+      - name: Install
+        run: python -m pip install -c requirements.lock -e ".[dev]"
+      - name: ruff check
+        run: ruff check .
+      - name: ruff format
+        run: ruff format --check .  # D31
+      - name: Bandit
+        run: bandit -c pyproject.toml -r src -q
+      - name: pip-audit (what the image ships)
+        # The lock is fully pinned, so it is read as-is: no resolution, no install.
+        run: pip-audit -r requirements.lock --no-deps --disable-pip --progress-spinner off
+      - name: pip-audit (the CI environment, dev tools included)
+        run: pip-audit --skip-editable --progress-spinner off
+
+  test:
+    name: Tests (SQLite and PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          # A throwaway database on the runner, not a secret.
+          POSTGRES_USER: accessscan
+          POSTGRES_PASSWORD: accessscan-ci
+          POSTGRES_DB: accessscan_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U accessscan -d accessscan_test"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: |
+            backend/pyproject.toml
+            backend/requirements.lock
+      - name: Install
+        # -c pins every runtime dependency to the version the image ships.
+        run: python -m pip install -c requirements.lock -e ".[dev]"
+      - name: pytest (SQLite)
+        run: pytest
+      - name: pytest (PostgreSQL)
+        # Same suite. The schema is built by the Alembic migration on a real server (D32).
+        env:
+          TEST_DATABASE_URL: postgresql+psycopg://accessscan:accessscan-ci@localhost:5432/accessscan_test
+        run: pytest
+
+  docker:
+    name: Docker stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .
+    env:
+      # Read by docker-compose.yml. A throwaway database on the runner, not a secret.
+      POSTGRES_USER: accessscan
+      POSTGRES_PASSWORD: accessscan-ci
+      POSTGRES_DB: accessscan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and start (waits for both healthchecks)
+        run: docker compose up --build --detach --wait --wait-timeout 180
+      - name: Smoke test
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8000/health
+          echo
+          # A 404 that names the host proves the API ran a query on the migrated database.
+          # An unreachable database or a missing table would be a 500.
+          status=$(curl --silent --output history.json --write-out '%{http_code}' \
+            http://127.0.0.1:8000/sites/example.com/history)
+          cat history.json
+          echo
+          test "$status" = 404
+          grep -q 'No scans recorded for example.com' history.json
+      - name: Logs
+        if: failure()
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        run: docker compose down --volumes

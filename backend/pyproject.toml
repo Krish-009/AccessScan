@@ -24,7 +24,12 @@ dependencies = [
 dev = [
     "pytest>=8.2",
     "respx>=0.21",
-    "ruff>=0.6",
+    # Test-only. Starlette's TestClient (and so FastAPI's) imports httpx2 first and warns
+    # when it falls back to httpx. Exact pin; the fetcher keeps using httpx (D41).
+    "httpx2==2.17.0",
+    # Exact: a new ruff release can change lint rules or format style, and CI must not fail
+    # on unchanged code. Bump it deliberately, then run `ruff format .` (D41).
+    "ruff==0.17.6",
     "bandit[toml]>=1.7",
     "pip-audit>=2.7",
 ]
