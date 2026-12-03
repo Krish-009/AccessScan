@@ -1,4 +1,11 @@
-import { SEVERITIES, type Issue, type ScanReport, type Severity } from "./types.ts";
+import {
+  SEVERITIES,
+  type HistoryEntry,
+  type Issue,
+  type ScanReport,
+  type Severity,
+  type SiteHistory,
+} from "./types.ts";
 
 /** The only links the report renders from API data point here (D42). */
 const WCAG_DOCS_PREFIX = "https://www.w3.org/WAI/";
@@ -40,6 +47,12 @@ function integer(obj: JsonObject, key: string, min: number, max: number): number
   return value;
 }
 
+function timestamp(obj: JsonObject, key: string): string {
+  const value = text(obj, key);
+  if (Number.isNaN(Date.parse(value))) throw new ResponseShapeError(`${key} should be a timestamp`);
+  return value;
+}
+
 function isSeverity(value: unknown): value is Severity {
   return (SEVERITIES as readonly unknown[]).includes(value);
 }
@@ -67,10 +80,6 @@ export function parseIssue(value: unknown): Issue {
 /** Checks the body of `POST /scans` or `GET /scans/{id}`; throws ResponseShapeError. */
 export function parseReport(value: unknown): ScanReport {
   const obj = requireObject(value, "report");
-  const createdAt = text(obj, "created_at");
-  if (Number.isNaN(Date.parse(createdAt))) {
-    throw new ResponseShapeError("created_at should be a timestamp");
-  }
   const issues = obj.issues;
   if (!Array.isArray(issues)) throw new ResponseShapeError("issues should be a list");
   return {
@@ -79,7 +88,25 @@ export function parseReport(value: unknown): ScanReport {
     host: text(obj, "host"),
     score: integer(obj, "score", 0, 100),
     durationMs: integer(obj, "duration_ms", 0, Number.MAX_SAFE_INTEGER),
-    createdAt,
+    createdAt: timestamp(obj, "created_at"),
     issues: issues.map(parseIssue),
   };
+}
+
+export function parseHistoryEntry(value: unknown): HistoryEntry {
+  const obj = requireObject(value, "history entry");
+  return {
+    id: text(obj, "id"),
+    url: text(obj, "url"),
+    score: integer(obj, "score", 0, 100),
+    createdAt: timestamp(obj, "created_at"),
+  };
+}
+
+/** Checks the body of `GET /sites/{host}/history`, keeping its order; throws ResponseShapeError. */
+export function parseHistory(value: unknown): SiteHistory {
+  const obj = requireObject(value, "history");
+  const scans = obj.scans;
+  if (!Array.isArray(scans)) throw new ResponseShapeError("scans should be a list");
+  return { host: text(obj, "host"), scans: scans.map(parseHistoryEntry) };
 }

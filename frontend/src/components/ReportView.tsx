@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 
+import { formatTimestamp } from "@/lib/format";
+import { historyPath, reportPath } from "@/lib/paths";
 import {
   countBySeverity,
   formatDuration,
@@ -11,6 +13,9 @@ import {
   type ScoreTone,
 } from "@/lib/report";
 import { SEVERITIES, type Issue, type ScanReport, type Severity } from "@/lib/types";
+import { isWebUrl } from "@/lib/url";
+
+import { CopyLinkButton } from "./CopyLinkButton";
 
 // Text and background pairs all have a contrast ratio of at least 4.5:1. Colour is never
 // the only signal: every badge also says its severity or band in words.
@@ -26,17 +31,6 @@ const SCORE_STYLES: Record<ScoreTone, { text: string; bar: string; badge: string
   fair: { text: "text-amber-900", bar: "bg-amber-600", badge: "bg-amber-50 text-amber-900" },
   poor: { text: "text-red-800", bar: "bg-red-700", badge: "bg-red-50 text-red-800" },
 };
-
-function formatTimestamp(iso: string): string {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(
-    new Date(iso),
-  );
-}
-
-/** The scanned URL is a link only if it is http(s); the API never stores anything else. */
-function isWebUrl(url: string): boolean {
-  return url.startsWith("https://") || url.startsWith("http://");
-}
 
 export function ReportView({ report, focusHeading }: { report: ScanReport; focusHeading: boolean }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -81,6 +75,15 @@ export function ReportView({ report, focusHeading }: { report: ScanReport; focus
           Scanned <time dateTime={report.createdAt}>{formatTimestamp(report.createdAt)}</time>{" "}
           in {formatDuration(report.durationMs)}
         </p>
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2">
+          <Link
+            href={historyPath(report.host)}
+            className="text-blue-800 underline underline-offset-2 hover:text-blue-900"
+          >
+            Score history for {report.host}
+          </Link>
+          <CopyLinkButton path={reportPath(report.id)} label="Copy link to this report" />
+        </div>
       </header>
 
       <ScoreSummary report={report} />

@@ -1,13 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { ApiError, getScan } from "@/lib/api";
+import { getScan } from "@/lib/api";
 import { recallReport } from "@/lib/report-cache";
 import type { ScanReport } from "@/lib/types";
 
 import { ReportView } from "./ReportView";
+import { ErrorPanel, isNotFound, LoadingPanel } from "./StatusPanel";
 
 type State =
   | { status: "loading" }
@@ -51,49 +51,17 @@ export function ReportScreen({ id }: { id: string }) {
 }
 
 export function ReportLoading() {
-  return (
-    <div className="space-y-3">
-      <h1 className="text-3xl font-bold tracking-tight">Accessibility report</h1>
-      <p role="status" className="flex items-center gap-2 text-slate-700">
-        <span
-          aria-hidden="true"
-          className="size-4 rounded-full border-2 border-slate-300 border-t-slate-700 motion-safe:animate-spin"
-        />
-        Loading the report…
-      </p>
-    </div>
-  );
+  return <LoadingPanel heading="Accessibility report" text="Loading the report…" />;
 }
 
 function ReportError({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const notFound = error instanceof ApiError && error.kind === "not-found";
-  const message =
-    error instanceof ApiError ? error.message : "Something went wrong while loading the report.";
+  const notFound = isNotFound(error);
   return (
-    <div className="space-y-4">
-      <h1 className="text-3xl font-bold tracking-tight">
-        {notFound ? "Report not found" : "Couldn’t load this report"}
-      </h1>
-      <p role="alert" className="text-slate-800">
-        {message}
-      </p>
-      <div className="flex flex-wrap gap-3">
-        {!notFound && (
-          <button
-            type="button"
-            onClick={onRetry}
-            className="rounded-md bg-blue-700 px-4 py-2 font-semibold text-white hover:bg-blue-800"
-          >
-            Try again
-          </button>
-        )}
-        <Link
-          href="/"
-          className="rounded-md border border-slate-400 bg-white px-4 py-2 font-semibold text-slate-900 hover:bg-slate-100"
-        >
-          Scan a page
-        </Link>
-      </div>
-    </div>
+    <ErrorPanel
+      heading={notFound ? "Report not found" : "Couldn’t load this report"}
+      error={error}
+      fallback="Something went wrong while loading the report."
+      onRetry={notFound ? undefined : onRetry}
+    />
   );
 }

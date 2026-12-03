@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 
-import { ApiError, apiBaseUrl, createScan, getScan, parseRetryAfter } from "./api.ts";
-import { apiReport } from "./test-data.ts";
+import { ApiError, apiBaseUrl, createScan, getHistory, getScan, parseRetryAfter } from "./api.ts";
+import { apiHistory, apiReport } from "./test-data.ts";
 
 interface Call {
   url: string;
@@ -158,6 +158,57 @@ describe("getScan", () => {
       assert.equal(error.kind, "not-found", String(status));
       assert.equal(error.message, "There is no report at this address.");
     }
+  });
+});
+
+describe("getHistory", () => {
+  it("GETs the site's history by host, encoding the host", async () => {
+    const calls: Call[] = [];
+    const history = await getHistory("a/b?c", {
+      baseUrl: BASE,
+      fetch: fakeFetch(Response.json(apiHistory()), calls),
+    });
+    assert.equal(history.host, "example.com");
+    assert.deepEqual(
+      history.scans.map((scan) => scan.score),
+      [72, 58],
+    );
+    assert.equal(calls[0]?.url, "https://api.test/sites/a%2Fb%3Fc/history?limit=50");
+    assert.equal(calls[0]?.init?.method, undefined);
+    assert.deepEqual(calls[0]?.init?.headers, { Accept: "application/json" });
+  });
+
+  it("reports a site with no scans (404) and an over-long host (422) as not found", async () => {
+    for (const status of [404, 422]) {
+      const error = await apiErrorFrom(
+        getHistory("example.org", {
+          baseUrl: BASE,
+          fetch: fakeFetch(Response.json({ detail: "x" }, { status })),
+        }),
+      );
+      assert.equal(error.kind, "not-found", String(status));
+      assert.equal(error.status, status);
+      assert.equal(error.message, "No scans have been recorded for this site.");
+    }
+  });
+
+  it("rejects a 200 whose body is not a history", async () => {
+    const error = await apiErrorFrom(
+      getHistory("example.com", { baseUrl: BASE, fetch: fakeFetch(Response.json(apiReport())) }),
+    );
+    assert.equal(error.kind, "bad-response");
+    assert.equal(error.message, "The AccessScan service sent a site history this page can't read.");
+  });
+
+  it("passes other failures through unchanged", async () => {
+    const error = await apiErrorFrom(
+      getHistory("example.com", {
+        baseUrl: BASE,
+        fetch: fakeFetch(new Response("boom", { status: 503 })),
+      }),
+    );
+    assert.equal(error.kind, "server");
+    assert.equal(error.status, 503);
   });
 });
 

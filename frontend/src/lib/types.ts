@@ -30,3 +30,19 @@ export interface ScanReport {
   createdAt: string;
   issues: Issue[];
 }
+
+/** One scan in a site's history: enough to plot it and to link to its report. */
+export interface HistoryEntry {
+  id: string;
+  url: string;
+  /** 0–100. */
+  score: number;
+  /** ISO 8601 timestamp. */
+  createdAt: string;
+}
+
+export interface SiteHistory {
+  host: string;
+  /** Newest first, as the API sends them. */
+  scans: HistoryEntry[];
+}

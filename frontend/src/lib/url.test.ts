@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { normalizeUrl, URL_MAX_CHARS } from "./url.ts";
+import { isWebUrl, normalizeUrl, pageLabel, URL_MAX_CHARS } from "./url.ts";
 
 function accepted(input: string): string {
   const result = normalizeUrl(input);
@@ -64,5 +64,39 @@ describe("normalizeUrl", () => {
     const base = "https://example.com/";
     assert.equal(accepted(base + "a".repeat(URL_MAX_CHARS - base.length)).length, URL_MAX_CHARS);
     assert.match(rejected(base + "a".repeat(URL_MAX_CHARS - base.length + 1)), /too long/);
+  });
+});
+
+describe("isWebUrl", () => {
+  it("accepts http and https URLs", () => {
+    assert.equal(isWebUrl("https://example.com/"), true);
+    assert.equal(isWebUrl("http://example.com/a?b"), true);
+  });
+
+  it("rejects any other scheme", () => {
+    for (const url of ["javascript:alert(1)", "data:text/html,x", "//example.com/", "ftp://x/"]) {
+      assert.equal(isWebUrl(url), false, url);
+    }
+  });
+});
+
+describe("pageLabel", () => {
+  it("shows the path and query of an https page on the host", () => {
+    assert.equal(pageLabel("https://example.com/", "example.com"), "/");
+    assert.equal(pageLabel("https://example.com/a/b?c=1", "example.com"), "/a/b?c=1");
+  });
+
+  it("shows the whole URL when the origin is anything else", () => {
+    for (const url of [
+      "http://example.com/a",
+      "https://example.com:8443/a",
+      "https://www.example.com/a",
+    ]) {
+      assert.equal(pageLabel(url, "example.com"), url);
+    }
+  });
+
+  it("shows a value that is not a URL as it is", () => {
+    assert.equal(pageLabel("not a url", "example.com"), "not a url");
   });
 });

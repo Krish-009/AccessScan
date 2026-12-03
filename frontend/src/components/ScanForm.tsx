@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { ApiError, createScan } from "@/lib/api";
+import { reportPath } from "@/lib/paths";
 import { rememberReport } from "@/lib/report-cache";
 import { normalizeUrl } from "@/lib/url";
 
@@ -57,7 +58,7 @@ export function ScanForm() {
       const report = await createScan(normalized.url);
       rememberReport(report);
       setStatus("Scan finished. Opening the report.");
-      router.push(`/reports/${encodeURIComponent(report.id)}`);
+      router.push(reportPath(report.id));
       // `scanning` stays true until the report page replaces this one.
     } catch (caught) {
       setScanning(false);

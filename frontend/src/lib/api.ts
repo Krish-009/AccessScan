@@ -1,15 +1,15 @@
-import { parseReport, ResponseShapeError } from "./parse.ts";
-import type { ScanReport } from "./types.ts";
+import { parseHistory, parseReport, ResponseShapeError } from "./parse.ts";
+import type { ScanReport, SiteHistory } from "./types.ts";
 
 /** What went wrong, in terms the UI acts on. */
 export type ApiErrorKind =
   | "rejected" // 400: the URL is blocked or the page could not be fetched
   | "invalid" // 422: the request failed validation
   | "rate-limited" // 429: wait retryAfterSeconds
-  | "not-found" // 404: no such report
+  | "not-found" // 404: no such report, or no scans of that site
   | "unreachable" // no HTTP response at all (API down, offline, CORS)
   | "server" // 5xx or another unexpected status
-  | "bad-response"; // a 2xx whose body is not a report
+  | "bad-response"; // a 2xx whose body is not what was asked for
 
 export class ApiError extends Error {
   override name = "ApiError";
@@ -57,24 +57,49 @@ export async function createScan(url: string, options: ApiOptions = {}): Promise
     },
     options,
   );
-  return readReport(response);
+  return readBody(response, parseReport, "a report");
 }
 
 /** `GET /scans/{id}`: a saved report. A malformed id is reported as not found. */
 export async function getScan(id: string, options: ApiOptions = {}): Promise<ScanReport> {
-  try {
+  return asNotFound("There is no report at this address.", async () => {
     const response = await send(
       `/scans/${encodeURIComponent(id)}`,
       { headers: { Accept: "application/json" } },
       options,
     );
-    return await readReport(response);
+    return readBody(response, parseReport, "a report");
+  });
+}
+
+/** How many scans the history page asks for: the API's default, sent explicitly. */
+export const HISTORY_LIMIT = 50;
+
+/**
+ * `GET /sites/{host}/history`: the site's latest HISTORY_LIMIT scans, newest first. A site
+ * that was never scanned, or a host too long to be one, is reported as not found.
+ */
+export async function getHistory(host: string, options: ApiOptions = {}): Promise<SiteHistory> {
+  return asNotFound("No scans have been recorded for this site.", async () => {
+    const response = await send(
+      `/sites/${encodeURIComponent(host)}/history?limit=${HISTORY_LIMIT}`,
+      { headers: { Accept: "application/json" } },
+      options,
+    );
+    return readBody(response, parseHistory, "a site history");
+  });
+}
+
+/**
+ * Runs a GET whose 404 or 422 both mean "nothing here": the address came from a link or the
+ * location bar, so a malformed one is no different from a missing one to the reader.
+ */
+async function asNotFound<T>(message: string, request: () => Promise<T>): Promise<T> {
+  try {
+    return await request();
   } catch (error) {
     if (error instanceof ApiError && (error.kind === "not-found" || error.kind === "invalid")) {
-      throw new ApiError("not-found", "There is no report at this address.", {
-        status: error.status,
-        cause: error,
-      });
+      throw new ApiError("not-found", message, { status: error.status, cause: error });
     }
     throw error;
   }
@@ -171,12 +196,17 @@ async function errorFor(response: Response): Promise<ApiError> {
   }
 }
 
-async function readReport(response: Response): Promise<ScanReport> {
+/** Parses a 2xx body; `what` names it in the error, e.g. "a report". */
+async function readBody<T>(
+  response: Response,
+  parse: (value: unknown) => T,
+  what: string,
+): Promise<T> {
   try {
-    return parseReport(await response.json());
+    return parse(await response.json());
   } catch (cause) {
     if (cause instanceof SyntaxError || cause instanceof ResponseShapeError) {
-      throw new ApiError("bad-response", "The AccessScan service sent a report this page can't read.", {
+      throw new ApiError("bad-response", `The AccessScan service sent ${what} this page can't read.`, {
         status: response.status,
         cause,
       });

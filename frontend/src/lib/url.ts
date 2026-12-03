@@ -38,3 +38,23 @@ export function normalizeUrl(input: string): NormalizedUrl {
   }
   return { ok: true, url: parsed.href };
 }
+
+/** A scanned URL from the API is rendered as a link only if it is http(s). */
+export function isWebUrl(url: string): boolean {
+  return url.startsWith("https://") || url.startsWith("http://");
+}
+
+/**
+ * A scanned page's address where the host is already on screen: just the path and query
+ * when the origin is plain `https://{host}`, otherwise the whole URL, so that an http://
+ * page or another port is never shown as if it were the https one.
+ */
+export function pageLabel(url: string, host: string): string {
+  try {
+    const parsed = new URL(url);
+    if (parsed.origin === `https://${host}`) return `${parsed.pathname}${parsed.search}`;
+  } catch {
+    // Not a URL at all: show it as the API sent it.
+  }
+  return url;
+}

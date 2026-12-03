@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { parseReport, ResponseShapeError } from "./parse.ts";
-import { apiIssue, apiReport } from "./test-data.ts";
+import { parseHistory, parseReport, ResponseShapeError } from "./parse.ts";
+import { apiHistory, apiHistoryEntry, apiIssue, apiReport } from "./test-data.ts";
 
 describe("parseReport", () => {
   it("converts the API's report to the front end's shape", () => {
@@ -70,6 +70,64 @@ describe("parseReport", () => {
   for (const [name, body] of malformed) {
     it(`rejects ${name}`, () => {
       assert.throws(() => parseReport(body), ResponseShapeError);
+    });
+  }
+});
+
+describe("parseHistory", () => {
+  it("converts the API's history to the front end's shape, keeping its order", () => {
+    assert.deepEqual(parseHistory(apiHistory()), {
+      host: "example.com",
+      scans: [
+        {
+          id: "3f1c9a52-8d0e-4f43-9a6b-2c5d7e8f9a01",
+          url: "https://example.com/",
+          score: 72,
+          createdAt: "2026-12-02T21:00:00Z",
+        },
+        {
+          id: "0b7e4d21-5c3a-4e8f-b1d2-9a6c8e0f1234",
+          url: "https://example.com/about",
+          score: 58,
+          createdAt: "2026-11-30T09:15:00Z",
+        },
+      ],
+    });
+  });
+
+  it("accepts a history with no scans", () => {
+    assert.deepEqual(parseHistory(apiHistory({ scans: [] })).scans, []);
+  });
+
+  it("ignores fields it does not use", () => {
+    const body = apiHistory({ scans: [apiHistoryEntry({ issues: "ignored" })], extra: 1 });
+    assert.deepEqual(Object.keys(parseHistory(body)), ["host", "scans"]);
+    assert.deepEqual(Object.keys(parseHistory(body).scans[0] ?? {}), [
+      "id",
+      "url",
+      "score",
+      "createdAt",
+    ]);
+  });
+
+  const malformed: Array<[string, unknown]> = [
+    ["a non-object body", []],
+    ["null", null],
+    ["a missing host", apiHistory({ host: undefined })],
+    ["scans that are not a list", apiHistory({ scans: { 0: apiHistoryEntry() } })],
+    ["an entry that is not an object", apiHistory({ scans: ["3f1c9a52"] })],
+    ["an entry without an id", apiHistory({ scans: [apiHistoryEntry({ id: undefined })] })],
+    ["an entry without a URL", apiHistory({ scans: [apiHistoryEntry({ url: null })] })],
+    ["a score above 100", apiHistory({ scans: [apiHistoryEntry({ score: 101 })] })],
+    ["a fractional score", apiHistory({ scans: [apiHistoryEntry({ score: 58.5 })] })],
+    [
+      "an unreadable timestamp",
+      apiHistory({ scans: [apiHistoryEntry({ created_at: "last week" })] }),
+    ],
+  ];
+  for (const [name, body] of malformed) {
+    it(`rejects ${name}`, () => {
+      assert.throws(() => parseHistory(body), ResponseShapeError);
     });
   }
 });
