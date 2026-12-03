@@ -18,8 +18,10 @@ from bs4 import BeautifulSoup
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from accessscan.cache import ScanCache
 from accessscan.db import Base, get_session, make_engine, normalise_url
-from accessscan.main import app
+from accessscan.main import app, get_rate_limiter, get_scan_cache, settings
+from accessscan.ratelimit import RateLimiter
 
 PUBLIC_IP = "93.184.216.34"
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -103,6 +105,37 @@ def _app_database(db_sessions):
     app.dependency_overrides[get_session] = override
     yield
     app.dependency_overrides.pop(get_session, None)
+
+
+@pytest.fixture(autouse=True)
+def _app_state():
+    """A fresh rate limiter and scan cache in every test, so no test inherits another's
+    hits. A test that needs its own (a small limit, a fake clock) overrides these again."""
+    limiter = RateLimiter(limit=settings.scan_rate_limit)
+    cache = ScanCache()
+    app.dependency_overrides[get_rate_limiter] = lambda: limiter
+    app.dependency_overrides[get_scan_cache] = lambda: cache
+    yield
+    app.dependency_overrides.pop(get_rate_limiter, None)
+    app.dependency_overrides.pop(get_scan_cache, None)
+
+
+class FakeClock:
+    """A monotonic clock that moves only when the test calls `advance`."""
+
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+    def advance(self, seconds):
+        self.now += seconds
+
+
+@pytest.fixture
+def clock():
+    return FakeClock()
 
 
 @pytest.fixture
