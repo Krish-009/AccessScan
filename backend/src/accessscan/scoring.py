@@ -21,7 +21,7 @@ WEIGHTS: dict[Severity, int] = {
 }
 
 # How quickly the score falls as the penalty grows: P = SCORE_SCALE takes 100 to 37. A
-# judgement call, to be re-checked against real pages in M13 (D28).
+# judgement call (D28), re-checked on 22 real pages in M13 and kept (D47).
 SCORE_SCALE = 50
 
 MAX_SCORE = 100

@@ -21,6 +21,8 @@ REGISTRY: list[RuleFn] = []
 
 _WHITESPACE = re.compile(r"\s+")
 _EDGE_PUNCTUATION = re.compile(r"^[^\w]+|[^\w]+$")
+_CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+_IMPORTANT = re.compile(r"!\s*important\s*$")
 
 
 def rule(fn: RuleFn) -> RuleFn:
@@ -40,9 +42,36 @@ def is_hidden_from_assistive_tech(element: Tag) -> bool:
     """True if the element is explicitly removed from the accessibility tree.
 
     Such elements are not announced at all, so naming rules do not apply to them and
-    flagging one would be a false positive.
+    flagging one would be a false positive. That covers `aria-hidden="true"`, `hidden`,
+    and an inline style of `display: none` or `visibility: hidden` (D46). Stylesheets
+    cannot be seen without a browser, so CSS from anywhere else is not.
     """
-    return element.get("aria-hidden") == "true" or element.has_attr("hidden")
+    if element.get("aria-hidden") == "true" or element.has_attr("hidden"):
+        return True
+    style = inline_style(element)
+    return style.get("display") == "none" or style.get("visibility") in {"hidden", "collapse"}
+
+
+def inline_style(element: Tag) -> dict[str, str]:
+    """The element's `style` attribute as property -> value, lower-cased.
+
+    As in the cascade, a later declaration of a property wins over an earlier one, unless
+    only the earlier one is `!important`.
+    """
+    declarations: dict[str, tuple[str, bool]] = {}
+    for declaration in _CSS_COMMENT.sub("", element.get("style") or "").split(";"):
+        name, colon, raw = declaration.partition(":")
+        name = name.strip().lower()
+        if not colon or not name:
+            continue
+        value = raw.strip().lower()
+        important = bool(_IMPORTANT.search(value))
+        if important:
+            value = _IMPORTANT.sub("", value).strip()
+        if name in declarations and declarations[name][1] and not important:
+            continue
+        declarations[name] = (value, important)
+    return {name: value for name, (value, _important) in declarations.items()}
 
 
 def is_decorative(element: Tag) -> bool:

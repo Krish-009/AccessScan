@@ -2,6 +2,9 @@
 .venv/
 venv/
 tests/
+# Measurement scripts, and the axe-core runner's node_modules (D44).
+scripts/
+bench-results/
 **/__pycache__/
 **/*.py[cod]
 .pytest_cache/

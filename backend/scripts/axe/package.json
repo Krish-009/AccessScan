@@ -1,0 +1,17 @@
+{
+  "name": "accessscan-axe-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runs axe-core in a local headless Edge or Chrome for scripts/compare_axe.py (D45).",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "axe-core": "4.14.1"
+  }
+}

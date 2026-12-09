@@ -14,7 +14,6 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from bs4 import BeautifulSoup
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -22,6 +21,7 @@ from accessscan.cache import ScanCache
 from accessscan.db import Base, get_session, make_engine, normalise_url
 from accessscan.main import app, get_rate_limiter, get_scan_cache, settings
 from accessscan.ratelimit import RateLimiter
+from accessscan.scanner import parse
 
 PUBLIC_IP = "93.184.216.34"
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -140,10 +140,14 @@ def clock():
 
 @pytest.fixture
 def run_rule():
-    """Run one rule against an HTML snippet and return the issues it yields."""
+    """Run one rule against an HTML snippet and return the issues it yields.
+
+    The snippet goes through the scanner's own parse, so a rule sees the tree it sees in
+    a real scan (D29, D46).
+    """
 
     def _run(rule_fn, html):
-        return list(rule_fn(BeautifulSoup(html, "lxml")))
+        return list(rule_fn(parse(html)))
 
     return _run
 

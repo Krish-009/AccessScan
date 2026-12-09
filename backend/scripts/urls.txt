@@ -1,0 +1,30 @@
+# Public pages for the M13 benchmark and the axe-core comparison (docs/metrics.md, D44).
+# One URL per line; lines starting with # are skipped.
+
+# W3C WAI "Before and After Demonstration": four deliberately inaccessible pages, then the
+# same four pages repaired. They give both tools known failures and known passes to agree on.
+https://www.w3.org/WAI/demos/bad/before/home.html
+https://www.w3.org/WAI/demos/bad/before/news.html
+https://www.w3.org/WAI/demos/bad/before/tickets.html
+https://www.w3.org/WAI/demos/bad/before/survey.html
+https://www.w3.org/WAI/demos/bad/after/home.html
+https://www.w3.org/WAI/demos/bad/after/news.html
+https://www.w3.org/WAI/demos/bad/after/tickets.html
+https://www.w3.org/WAI/demos/bad/after/survey.html
+
+# Real sites: government, documentation, news, reference and software, small to large.
+# Wikipedia was tried and left out: it answers 403 to the AccessScan/0.1 User-Agent.
+https://example.com/
+https://www.w3.org/
+https://www.python.org/
+https://docs.python.org/3/
+https://developer.mozilla.org/en-US/
+https://www.gov.uk/
+https://www.usa.gov/
+https://www.nasa.gov/
+https://news.ycombinator.com/
+https://www.bbc.com/news
+https://github.com/
+https://www.craigslist.org/about/sites
+https://fastapi.tiangolo.com/
+https://www.washington.edu/accessibility/
