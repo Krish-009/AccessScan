@@ -18,6 +18,7 @@ export function apiReport(overrides: Record<string, unknown> = {}): Record<strin
   return {
     id: "3f1c9a52-8d0e-4f43-9a6b-2c5d7e8f9a01",
     url: "https://example.com/",
+    query_hidden: false,
     host: "example.com",
     score: 72,
     duration_ms: 431,
@@ -32,6 +33,7 @@ export function apiHistoryEntry(overrides: Record<string, unknown> = {}): Record
   return {
     id: "3f1c9a52-8d0e-4f43-9a6b-2c5d7e8f9a01",
     url: "https://example.com/",
+    query_hidden: false,
     score: 72,
     created_at: "2026-12-02T21:00:00Z",
     ...overrides,
@@ -47,6 +49,7 @@ export function apiHistory(overrides: Record<string, unknown> = {}): Record<stri
       apiHistoryEntry({
         id: "0b7e4d21-5c3a-4e8f-b1d2-9a6c8e0f1234",
         url: "https://example.com/about",
+        query_hidden: true,
         score: 58,
         created_at: "2026-11-30T09:15:00Z",
       }),

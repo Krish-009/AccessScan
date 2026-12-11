@@ -27,7 +27,7 @@ const SERIES = "#257de0";
 
 /** Text for the live region when the keyboard moves to a scan. */
 function describeScan(scan: HistoryEntry, host: string): string {
-  return `Score ${scan.score} out of 100, ${formatTimestamp(scan.createdAt)}, ${pageLabel(scan.url, host)}`;
+  return `Score ${scan.score} out of 100, ${formatTimestamp(scan.createdAt)}, ${pageLabel(scan, host)}`;
 }
 
 /** Tracks an element's content width; `fallback` until the first measurement. */
@@ -280,7 +280,7 @@ function Tooltip({
         <span className="text-slate-600"> / 100</span>
       </p>
       <p className="text-slate-700">{formatTimestamp(point.scan.createdAt)}</p>
-      <p className="truncate text-slate-600">{pageLabel(point.scan.url, host)}</p>
+      <p className="truncate text-slate-600">{pageLabel(point.scan, host)}</p>
     </div>
   );
 }

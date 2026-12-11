@@ -12,7 +12,7 @@ import {
 import type { HistoryEntry } from "./types.ts";
 
 function scan(id: string, score: number, createdAt: string): HistoryEntry {
-  return { id, url: `https://example.com/${id}`, score, createdAt };
+  return { id, url: `https://example.com/${id}`, queryHidden: false, score, createdAt };
 }
 
 // Newest first, as the API sends them: 1 Dec, 3 Dec, then 4 Dec (two days, then one).

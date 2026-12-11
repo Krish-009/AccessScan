@@ -17,15 +17,18 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from accessscan import __version__
 from accessscan.cache import ScanCache, cache_key
 from accessscan.config import Settings
 from accessscan.db import HOST_MAX_CHARS, database_url, get_session
-from accessscan.fetcher import FetchError, fetch
+from accessscan.fetcher import BlockedURLError, FetchError, fetch
 from accessscan.models import ScanReport, ScanRequest, SiteHistory
+from accessscan.privacy import has_query, public_url, secrets_in
 from accessscan.ratelimit import RateLimiter, client_key
 from accessscan.scanner import scan
 from accessscan.scoring import compute_score
@@ -64,6 +67,27 @@ app.add_middleware(
     expose_headers=["Retry-After", "X-Cache"],
     max_age=600,
 )
+
+
+@app.exception_handler(FetchError)
+def cannot_fetch(_request: Request, exc: FetchError) -> JSONResponse:
+    """400, because the caller gave us a URL we will not or cannot fetch."""
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+@app.exception_handler(RequestValidationError)
+def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422, as FastAPI does it, but without repeating the input.
+
+    The input may be something that can't be sent back, such as half of a two-part Unicode
+    character, and FastAPI's own reply then fails with a 500 (D54).
+    """
+    if any(error["type"] == "string_unicode" for error in exc.errors()):
+        # That half character, in a URL. A malformed URL is a 400, whatever is wrong with it.
+        reason = "That URL is not valid: it contains invalid characters."
+        return cannot_fetch(request, BlockedURLError(reason))
+    detail = [{key: error[key] for key in ("type", "loc", "msg")} for error in exc.errors()]
+    return JSONResponse({"detail": detail}, status_code=422)
 
 
 # Dependencies are functions, so tests can swap in fresh or clock-controlled instances.
@@ -113,6 +137,8 @@ def create_scan(
 ) -> ScanReport:
     """Fetch a page, then save and return its accessibility issues and 0–100 score.
 
+    The report is public, so it leaves out the URL's query string (D55).
+
     A URL scanned in the last 10 minutes returns that report instead, same id and
     timestamp, with `X-Cache: HIT` (D37).
     """
@@ -126,18 +152,15 @@ def create_scan(
     response.headers["X-Cache"] = "MISS"
 
     started = time.perf_counter()
-    try:
-        page = fetch(request.url)
-    except FetchError as exc:
-        # Both BlockedURLError and FetchError are the caller's problem, not ours: they gave
-        # us a URL we will not or cannot fetch.
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    issues = scan(page.html)
+    page = fetch(request.url)
+    secrets = secrets_in(page.visited)
+    issues = scan(page.html, secrets)
     duration_ms = int((time.perf_counter() - started) * 1000)
 
     report = ScanReport(
         id=str(uuid.uuid4()),
-        url=page.url,
+        url=public_url(page.url, secrets),
+        query_hidden=has_query(request.url) or has_query(page.url),
         host=urlsplit(page.url).hostname or "",
         score=compute_score(issues),
         duration_ms=duration_ms,

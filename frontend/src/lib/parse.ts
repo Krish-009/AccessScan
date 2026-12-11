@@ -47,6 +47,12 @@ function integer(obj: JsonObject, key: string, min: number, max: number): number
   return value;
 }
 
+function flag(obj: JsonObject, key: string): boolean {
+  const value = obj[key];
+  if (typeof value !== "boolean") throw new ResponseShapeError(`${key} should be true or false`);
+  return value;
+}
+
 function timestamp(obj: JsonObject, key: string): string {
   const value = text(obj, key);
   if (Number.isNaN(Date.parse(value))) throw new ResponseShapeError(`${key} should be a timestamp`);
@@ -85,6 +91,7 @@ export function parseReport(value: unknown): ScanReport {
   return {
     id: text(obj, "id"),
     url: text(obj, "url"),
+    queryHidden: flag(obj, "query_hidden"),
     host: text(obj, "host"),
     score: integer(obj, "score", 0, 100),
     durationMs: integer(obj, "duration_ms", 0, Number.MAX_SAFE_INTEGER),
@@ -98,6 +105,7 @@ export function parseHistoryEntry(value: unknown): HistoryEntry {
   return {
     id: text(obj, "id"),
     url: text(obj, "url"),
+    queryHidden: flag(obj, "query_hidden"),
     score: integer(obj, "score", 0, 100),
     createdAt: timestamp(obj, "created_at"),
   };

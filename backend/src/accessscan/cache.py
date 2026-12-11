@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable
-from urllib.parse import urlsplit, urlunsplit
+
+from accessscan.fetcher import parse_url
 
 TTL_SECONDS = 600.0
 MAX_ENTRIES = 10_000
@@ -65,11 +67,15 @@ class ScanCache:
 def cache_key(url: str) -> str:
     """One key for the spellings of a URL that fetch the same page.
 
-    Scheme and host are case-insensitive, an empty path means `/`, and the fragment never
-    reaches the server. The path and query are left alone, because servers may treat
-    their case as significant.
+    It is the URL as the fetcher reads it (D54), so two URLs share a key only if fetching them
+    sends the same request. The fragment is dropped, because it never reaches the server.
+    Raises `BlockedURLError` for a URL the fetcher would refuse.
+
+    The query string counts, although a report doesn't show it. Otherwise the report for one
+    person's `?token=A` would be given to the next person, whose token is different (D55). The
+    key is a hash, so that the cache doesn't keep anyone's token.
     """
-    parts = urlsplit(url.strip())
-    return urlunsplit(
-        (parts.scheme.lower(), parts.netloc.lower(), parts.path or "/", parts.query, "")
-    )
+    parsed = parse_url(url)
+    # `raw_path` is the path and query as they are sent, with "/" for an empty path.
+    request = str(parsed.copy_with(raw_path=parsed.raw_path, fragment=None))
+    return hashlib.sha256(request.encode()).hexdigest()

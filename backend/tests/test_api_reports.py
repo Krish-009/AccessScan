@@ -81,7 +81,9 @@ def test_history_lists_every_scan_of_the_host_and_no_other(monkeypatch):
     assert times == sorted(times, reverse=True)
 
     entry = next(entry for entry in body["scans"] if entry["id"] == first["id"])
-    assert entry == {key: first[key] for key in ("id", "url", "score", "created_at")}
+    assert entry == {
+        key: first[key] for key in ("id", "url", "query_hidden", "score", "created_at")
+    }
 
 
 def test_history_matches_the_host_case_insensitively(monkeypatch):

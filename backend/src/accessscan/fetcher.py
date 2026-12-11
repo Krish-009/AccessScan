@@ -9,35 +9,54 @@ read and looked up in one place, `check_url`, and connections go only to the add
 checked. The HTTP library never looks a name up for itself. See D53.
 
 A fetch also has one time limit for all of it, because a server that can make it last can tie
-up a worker thread. See D51.
+up a worker thread. See D51. And it has one size limit, for the page as it arrives and again
+once it is unpacked, because a tiny compressed page can unpack to fill the memory. See D54.
+
+A URL's query string can hold a secret, so it is sent to the site and nowhere else: errors show
+`public_url`, and the HTTP library's log is off. See D55.
 """
 
 from __future__ import annotations
 
 import asyncio
+import codecs
 import contextlib
 import ipaddress
+import logging
+import re
 import socket
-from collections.abc import Iterable
+import zlib
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from urllib.parse import urljoin
 
 import httpcore
 import httpx
 
 from accessscan import USER_AGENT
+from accessscan.privacy import public_url, secrets_in
 
 TIMEOUT_SECONDS = 10.0  # for the whole fetch: every lookup, redirect, header and byte
 ADDRESS_SECONDS = 2.0  # to connect to an address, when the host has others left to try
-MAX_BODY_BYTES = 2 * 1024 * 1024
+MAX_BODY_BYTES = 2 * 1024 * 1024  # as it arrives, and again once it is unpacked
+UNPACK_BYTES = 64 * 1024  # the most to unpack in one go
 MAX_REDIRECTS = 5
 REQUIRED_MEDIA_TYPE = "text/html"
 
 ALLOWED_SCHEMES = frozenset({"http", "https"})
 ALLOWED_PORTS = frozenset({80, 443})
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+_HOST_MAX_CHARS = 253
+_HOST_LABEL = re.compile(r"[a-z0-9_-]{1,63}")  # one part of a host name, between the dots
+_UNPACKABLE = frozenset({"gzip", "x-gzip", "deflate"})
+# Python calls these charsets, but no browser does. The first takes minutes to read a 2 MB page,
+# and the others can produce half of a two-part character, which can't be saved.
+_NOT_CHARSETS = frozenset({"punycode", "utf-7", "unicode-escape", "raw-unicode-escape"})
 
 IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+# Below this level, these log whole URLs: each one requested, and where each redirect goes.
+for _library in ("httpx", "httpcore"):
+    logging.getLogger(_library).setLevel(logging.WARNING)
 
 
 class FetchError(Exception):
@@ -51,10 +70,13 @@ class BlockedURLError(FetchError):
 @dataclass(frozen=True, slots=True)
 class FetchResult:
     url: str
-    """The final URL, after any redirects."""
+    """The final URL, after any redirects, with its query string."""
 
     content_type: str
     html: str
+
+    visited: tuple[str, ...] = ()
+    """Every URL on the way there, from the one asked for to `url`."""
 
 
 def fetch(url: str) -> FetchResult:
@@ -81,13 +103,16 @@ async def _fetch_within_the_limit(url: str) -> FetchResult:
             transport=_CheckedTransport(network),
             timeout=TIMEOUT_SECONDS,  # httpx restarts this for every read, so it isn't the limit
             follow_redirects=False,
-            headers={"User-Agent": USER_AGENT},
+            # "identity" asks for the page uncompressed. A server may ignore that.
+            headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"},
             trust_env=False,  # no proxies: one would look the host up for itself
         ) as client:
             async with asyncio.timeout(TIMEOUT_SECONDS):
                 return await _fetch_following_redirects(client, network, url)
     except (TimeoutError, httpx.TimeoutException) as exc:
-        raise FetchError(f"{url} took longer than {TIMEOUT_SECONDS:g} seconds to load.") from exc
+        raise FetchError(
+            f"{public_url(url)} took longer than {TIMEOUT_SECONDS:g} seconds to load."
+        ) from exc
     finally:
         # The client closes its connections, except one cancelled during its TLS handshake.
         await network.close()
@@ -105,16 +130,19 @@ class CheckedURL:
     addresses: list[IPAddress]
 
 
-def check_url(url: str) -> CheckedURL:
-    """Raise `BlockedURLError` unless `url` is safe to request.
+def parse_url(url: str) -> httpx.URL:
+    """Raise `BlockedURLError` unless `url` is a valid URL, of a kind that can be scanned.
 
     The URL is read by the HTTP library's own parser. A second parser could find a different
     host in it, and the host that was checked would not be the one that is connected to.
     """
     try:
-        parsed = httpx.URL(url)
+        parsed = httpx.URL(url.strip())
+        _ = parsed.host  # fails for some international names, as it would during the request
     except httpx.InvalidURL as exc:
-        raise BlockedURLError(f"Could not parse that URL: {exc}") from exc
+        raise BlockedURLError(f"That URL is not valid: {_without_quotes(exc)}.") from exc
+    except UnicodeError as exc:  # no explanation worth showing
+        raise BlockedURLError("That URL is not valid: it contains invalid characters.") from exc
 
     if parsed.scheme not in ALLOWED_SCHEMES:
         shown = repr(parsed.scheme) if parsed.scheme else "a URL with no scheme"
@@ -123,14 +151,21 @@ def check_url(url: str) -> CheckedURL:
     if parsed.userinfo:
         raise BlockedURLError("URLs containing a username or password cannot be scanned.")
 
-    host = parsed.raw_host.decode("ascii")
+    host = _host(parsed)
     if not host:
         raise BlockedURLError("That URL has no host to scan.")
+    if not _is_valid_host(host):
+        raise BlockedURLError("That URL is not valid: no site can have a host name like that.")
 
-    port = _DEFAULT_PORTS[parsed.scheme] if parsed.port is None else parsed.port
-    if port not in ALLOWED_PORTS:
-        raise BlockedURLError(f"Only ports 80 and 443 can be scanned, not {port}.")
+    if _port(parsed) not in ALLOWED_PORTS:
+        raise BlockedURLError(f"Only ports 80 and 443 can be scanned, not {_port(parsed)}.")
+    return parsed
 
+
+def check_url(url: str) -> CheckedURL:
+    """Raise `BlockedURLError` unless `url` is safe to request."""
+    parsed = parse_url(url)
+    host, port = _host(parsed), _port(parsed)
     addresses = _resolve(host, port)
     for address in addresses:
         if _is_internal(address):
@@ -138,6 +173,32 @@ def check_url(url: str) -> CheckedURL:
                 f"{host} resolves to {address}, which is not a public internet address."
             )
     return CheckedURL(parsed, host, port, addresses)
+
+
+def _without_quotes(error: Exception) -> str:
+    """The HTTP library's error message, up to anything it quotes.
+
+    That can be a query string, or the password in a URL such as `http://user:pa/ss@host`.
+    """
+    return re.split(r"""[:,]? b?['"]|: """, str(error), maxsplit=1)[0].removesuffix(".")
+
+
+def _host(url: httpx.URL) -> str:
+    return url.raw_host.decode("ascii")
+
+
+def _port(url: httpx.URL) -> int:
+    return _DEFAULT_PORTS[url.scheme] if url.port is None else url.port
+
+
+def _is_valid_host(host: str) -> bool:
+    """False for a host that can't exist, such as one with an empty or over-long part."""
+    if ":" in host:  # an IPv6 address, which the HTTP library has already checked
+        return "%" not in host  # "%eth0" would name a network card on this machine
+    host = host.removesuffix(".")
+    return len(host) <= _HOST_MAX_CHARS and all(
+        _HOST_LABEL.fullmatch(label) for label in host.split(".")
+    )
 
 
 class _CheckedNetwork(httpcore.AsyncNetworkBackend):
@@ -206,72 +267,135 @@ async def _fetch_following_redirects(
     client: httpx.AsyncClient, network: _CheckedNetwork, url: str
 ) -> FetchResult:
     loop = asyncio.get_running_loop()
-    current = url
+    current, redirected_by = url, None
+    visited = [url]
     # One more attempt than MAX_REDIRECTS: N redirects need N+1 requests to reach a page.
     for _ in range(MAX_REDIRECTS + 1):
-        # In a thread, because a DNS lookup blocks.
-        checked = await loop.run_in_executor(None, check_url, current)
+        try:
+            # In a thread, because a DNS lookup blocks.
+            checked = await loop.run_in_executor(None, check_url, current)
+        except BlockedURLError as exc:
+            if redirected_by is None:
+                raise
+            # Otherwise it would read as if the URL the user typed was the problem.
+            raise BlockedURLError(
+                f"{redirected_by} redirects to a URL that cannot be scanned. {exc}"
+            ) from exc
         network.allow(checked)
         current = str(checked.url)
+        visited.append(current)
+        shown = public_url(current, secrets_in(visited))
         try:
             async with client.stream("GET", checked.url) as response:
                 if httpx.codes.is_redirect(response.status_code):
                     location = response.headers.get("location")
                     if not location:
-                        raise FetchError(f"{current} returned a redirect with no Location header.")
-                    current = urljoin(current, location)
+                        raise FetchError(f"{shown} returned a redirect with no Location header.")
+                    redirected_by, current = shown, str(checked.url.join(location))
                     continue
-                return await _read_html(response, current)
+                media_type, html = await _read_html(response, shown)
+                return FetchResult(current, media_type, html, tuple(visited))
         except httpx.TimeoutException:
             raise
         except httpx.HTTPError as exc:
             reason = str(exc) or "the connection was lost."  # some carry no message
-            raise FetchError(f"Could not fetch {current}: {reason}") from exc
+            if isinstance(exc, httpx.ProtocolError):  # it can quote what the server sent
+                reason = f"{_without_quotes(exc)}."
+            raise FetchError(f"Could not fetch {shown}: {reason}") from exc
+        except (httpx.InvalidURL, UnicodeError) as exc:
+            # The HTTP library reads a redirect's target too, and some make it fail.
+            raise BlockedURLError(f"{shown} redirects to a URL that is not valid.") from exc
+        except zlib.error as exc:
+            raise FetchError(f"{shown} sent a compressed page that is damaged.") from exc
 
-    raise FetchError(f"{url} redirected more than {MAX_REDIRECTS} times.")
+    raise FetchError(f"{public_url(url)} redirected more than {MAX_REDIRECTS} times.")
 
 
-async def _read_html(response: httpx.Response, url: str) -> FetchResult:
+async def _read_html(response: httpx.Response, shown: str) -> tuple[str, str]:
+    """The page's media type and HTML. `shown` is its URL, as error messages may show it."""
     if not response.is_success:
-        raise FetchError(f"{url} returned HTTP {response.status_code}.")
+        raise FetchError(f"{shown} returned HTTP {response.status_code}.")
 
     media_type = response.headers.get("content-type", "").split(";")[0].strip().lower()
     if media_type != REQUIRED_MEDIA_TYPE:
         served = repr(media_type) if media_type else "no content type"
-        raise FetchError(f"Only {REQUIRED_MEDIA_TYPE} pages can be scanned; {url} served {served}.")
+        raise FetchError(
+            f"Only {REQUIRED_MEDIA_TYPE} pages can be scanned; {shown} served {served}."
+        )
 
+    body = await _read_body(response, shown)
+    return media_type, _decode(body, response.charset_encoding)
+
+
+async def _read_body(response: httpx.Response, shown: str) -> bytearray:
+    """The page, unpacked if need be, and at most `MAX_BODY_BYTES` of it.
+
+    The HTTP library could do the unpacking, but it unpacks everything that has arrived in one
+    go, and only then is there a size to check. 492 bytes became 200 MB like that. See D54.
+    """
+    unpacker = _unpacker(response, shown)
+    body = bytearray()
+    received = 0
     # Content-Length is attacker-controlled, so the ceiling is enforced on bytes actually
     # read rather than on what the server claims it will send.
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in response.aiter_bytes():
-        total += len(chunk)
-        if total > MAX_BODY_BYTES:
-            raise FetchError(
-                f"{url} is too large to scan; the limit is {MAX_BODY_BYTES // 1024} KB."
-            )
-        chunks.append(chunk)
+    async for chunk in response.aiter_raw():
+        received += len(chunk)
+        for piece in [chunk] if unpacker is None else _unpack(unpacker, chunk):
+            body += piece
+            if max(received, len(body)) > MAX_BODY_BYTES:
+                raise FetchError(
+                    f"{shown} is too large to scan; the limit is {MAX_BODY_BYTES // 1024} KB."
+                )
+            await asyncio.sleep(0)  # a chance for the time limit to end this
+        if unpacker is not None and unpacker.eof:
+            break  # like a browser, ignore anything after the end of the compressed page
 
-    return FetchResult(
-        url=url,
-        content_type=media_type,
-        html=_decode(b"".join(chunks), response.charset_encoding),
-    )
+    if unpacker is not None and not unpacker.eof:
+        raise FetchError(f"{shown} sent a compressed page that is incomplete.")
+    return body
 
 
-def _decode(body: bytes, charset: str | None) -> str:
-    try:
-        return body.decode(charset or "utf-8", errors="replace")
-    except LookupError:
-        # The server named a charset Python does not know.
-        return body.decode("utf-8", errors="replace")
+def _unpacker(response: httpx.Response, shown: str) -> zlib._Decompress | None:
+    """What to unpack the page with, or None if it isn't compressed."""
+    encodings = [
+        encoding.lower()
+        for encoding in response.headers.get_list("content-encoding", split_commas=True)
+        if encoding.lower() not in {"", "identity"}  # "identity" means not compressed
+    ]
+    if not encodings:
+        return None
+    if len(encodings) > 1:
+        raise FetchError(f"{shown} is compressed more than once, so it cannot be scanned.")
+    if encodings[0] not in _UNPACKABLE:
+        raise FetchError(
+            f"{shown} is compressed as {encodings[0]!r}; only gzip and deflate can be unpacked."
+        )
+    return zlib.decompressobj(zlib.MAX_WBITS | 32)  # 32 recognises both formats
+
+
+def _unpack(unpacker: zlib._Decompress, packed: bytes) -> Iterator[bytes]:
+    """`packed`, unpacked, in pieces of at most `UNPACK_BYTES`."""
+    while True:
+        piece = unpacker.decompress(packed, UNPACK_BYTES)
+        yield piece
+        if len(piece) < UNPACK_BYTES:
+            return
+        packed = unpacker.unconsumed_tail  # may be empty with more still to come out
+
+
+def _decode(body: bytes | bytearray, charset: str | None) -> str:
+    # The errors are for a charset Python does not know, or cannot use.
+    with contextlib.suppress(LookupError, ValueError):
+        if charset and codecs.lookup(charset).name not in _NOT_CHARSETS:
+            return body.decode(charset, errors="replace")
+    return body.decode("utf-8", errors="replace")
 
 
 def _resolve(hostname: str, port: int) -> list[IPAddress]:
     try:
         # As bytes, because Python would apply its own spelling rules to a str (D53).
         infos = socket.getaddrinfo(hostname.encode("ascii"), port, type=socket.SOCK_STREAM)
-    except socket.gaierror as exc:
+    except OSError as exc:  # usually its subclass gaierror, but not always
         raise FetchError(f"Could not resolve the host {hostname!r}.") from exc
 
     addresses = []

@@ -83,7 +83,7 @@ export function HistoryView({ history }: { history: SiteHistory }) {
                     </Link>
                   </th>
                   <td className="py-3 pr-4 break-all text-slate-700">
-                    {pageLabel(scan.url, history.host)}
+                    {pageLabel(scan, history.host)}
                   </td>
                   <td className="py-3 text-right whitespace-nowrap">
                     <span className="font-semibold tabular-nums">{scan.score}</span>{" "}
@@ -95,6 +95,13 @@ export function HistoryView({ history }: { history: SiteHistory }) {
               ))}
             </tbody>
           </table>
+          {scans.some((scan) => scan.queryHidden) && (
+            <p className="text-sm text-slate-600">
+              “Query string hidden” means the address had more after a “?”. AccessScan doesn’t
+              save that part, because it can be private. Scans of the same address may be of
+              different pages.
+            </p>
+          )}
           {scans.length >= HISTORY_LIMIT && (
             <p className="text-sm text-slate-600">
               Only the {HISTORY_LIMIT} most recent scans are shown.

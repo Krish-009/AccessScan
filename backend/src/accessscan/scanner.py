@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 from bs4 import BeautifulSoup, NavigableString, Tag, TemplateString
 
 from accessscan.models import Issue
+from accessscan.privacy import hiding
 from accessscan.rules import REGISTRY
 
 PARSER = "lxml"
@@ -24,8 +26,8 @@ SHADOW_HOSTS = frozenset(
 SHADOW_ROOT_MODES = frozenset({"open", "closed"})
 
 
-def scan(html: str) -> list[Issue]:
-    """Check `html` against every registered rule.
+def scan(html: str, secrets: Iterable[str] = ()) -> list[Issue]:
+    """Check `html` against every registered rule, hiding `secrets` in the issues' snippets.
 
     The page is parsed once and the same tree is handed to all rules: parsing dominates the
     cost of a scan, so re-parsing per rule would multiply it by the rule count.
@@ -34,7 +36,8 @@ def scan(html: str) -> list[Issue]:
     Grouping by severity is the report's job, not the scanner's.
     """
     soup = parse(html)
-    return [issue for rule_fn in REGISTRY for issue in rule_fn(soup)]
+    with hiding(secrets):
+        return [issue for rule_fn in REGISTRY for issue in rule_fn(soup)]
 
 
 def parse(html: str) -> BeautifulSoup:

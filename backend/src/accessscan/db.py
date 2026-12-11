@@ -15,6 +15,8 @@ from functools import lru_cache
 from typing import Any
 
 from sqlalchemy import (
+    URL,
+    Boolean,
     CheckConstraint,
     DateTime,
     Dialect,
@@ -29,6 +31,7 @@ from sqlalchemy import (
     Uuid,
     create_engine,
     event,
+    false,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
@@ -111,6 +114,8 @@ class ScanRow(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     site_id: Mapped[int] = mapped_column(ForeignKey("sites.id", ondelete="CASCADE"))
     url: Mapped[str] = mapped_column(Text)  # final URL after redirects; no length limit
+    # Whether the URL had a query string. The string itself is never saved (D55).
+    query_hidden: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     score: Mapped[int] = mapped_column(Integer)
     duration_ms: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime)
@@ -166,7 +171,7 @@ def normalise_url(url: str) -> str:
     return url
 
 
-def make_engine(url: str, **kwargs: Any) -> Engine:
+def make_engine(url: str | URL, **kwargs: Any) -> Engine:
     """Create an engine. The app, the migrations and the tests all build engines here."""
     engine = create_engine(url, **kwargs)
     if engine.dialect.name == "sqlite":

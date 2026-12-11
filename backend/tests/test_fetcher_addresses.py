@@ -8,8 +8,12 @@ fixture) where every address check is the real one.
 import asyncio
 import re
 import ssl
+import tomllib
+from importlib.metadata import version
+from pathlib import Path
 from types import SimpleNamespace
 
+import httpcore
 import pytest
 
 from accessscan import fetcher
@@ -20,6 +24,7 @@ OTHER_PUBLIC_IP = "93.184.215.14"
 PRIVATE_IP = "127.0.0.1"
 
 PUBLIC_PAGE = "The public site"
+BACKEND = Path(__file__).parents[1]
 
 
 def page(text):
@@ -375,6 +380,63 @@ def test_a_host_that_was_not_checked_gets_no_connection(internet):
     with pytest.raises(RuntimeError):
         asyncio.run(network.connect_tcp("127.0.0.1", internet.port))
     assert internet.private.requests == []
+
+
+# --------------------------------------------------------------------------------------
+# The HTTP library really does use our connection code
+#
+# It has no public setting for that, so `_CheckedTransport` replaces a private attribute (D53).
+# A new version of the library could stop using it, and pages would still load, unprotected.
+# --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_every_connection_goes_through_our_code(internet, dns, monkeypatch, scheme):
+    asked_for = []
+    real_connect_tcp = fetcher._CheckedNetwork.connect_tcp
+
+    async def connect_tcp(network, host, port, *args, **kwargs):
+        asked_for.append((host, port))
+        return await real_connect_tcp(network, host, port, *args, **kwargs)
+
+    monkeypatch.setattr(fetcher._CheckedNetwork, "connect_tcp", connect_tcp)
+    dns["one.example.com"], dns["two.example.com"] = [PUBLIC_IP], [OTHER_PUBLIC_IP]
+    replies = [redirect(internet.url("two.example.com", scheme)), page(PUBLIC_PAGE)]
+    internet.site.reply = lambda *args: replies.pop(0)(*args)
+
+    if scheme == "http":
+        assert PUBLIC_PAGE in fetch(internet.url("one.example.com")).html
+    else:
+        # The test server doesn't speak TLS, so each is a first request that fails.
+        for host in ("one.example.com", "two.example.com"):
+            with pytest.raises(FetchError):
+                fetch(internet.url(host, scheme))
+    assert asked_for == [("one.example.com", internet.port), ("two.example.com", internet.port)]
+    assert internet.connections == [PUBLIC_IP, OTHER_PUBLIC_IP]
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_there_is_no_other_way_to_connect(internet, dns, monkeypatch, scheme):
+    async def connect_tcp(*_args, **_kwargs):
+        raise httpcore.ConnectError("our code refused")
+
+    monkeypatch.setattr(fetcher._CheckedNetwork, "connect_tcp", connect_tcp)
+    dns["site.example.com"] = [PUBLIC_IP]
+
+    with pytest.raises(FetchError, match="our code refused"):
+        fetch(internet.url("site.example.com", scheme))
+    assert dns.lookups == ["site.example.com"]  # ours, and no second one to connect by name
+    assert internet.connections == []
+
+
+@pytest.mark.parametrize("library", ["httpx", "httpcore"])
+def test_the_http_libraries_are_pinned(library):
+    # So that a new version arrives only when someone chooses it, and these tests run on it.
+    tested = f"{library}=={version(library)}"
+    project = tomllib.loads((BACKEND / "pyproject.toml").read_text(encoding="utf-8"))
+    locked = (BACKEND / "requirements.lock").read_text(encoding="utf-8").split()
+    assert tested in project["project"]["dependencies"]
+    assert tested in locked
 
 
 # --------------------------------------------------------------------------------------

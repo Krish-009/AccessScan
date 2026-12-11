@@ -11,8 +11,11 @@ requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",
     "uvicorn[standard]>=0.30",
-    "httpx>=0.27",
-    "httpcore>=1.0",  # comes with httpx; the fetcher uses it directly (D53)
+    # Exact: the fetcher's protection against reaching private systems depends on how these two
+    # work inside (D53), so a new version must be a deliberate choice. Then run the tests in
+    # test_fetcher_addresses.py, and update requirements.lock to match.
+    "httpx==0.29.0",
+    "httpcore==1.0.9",
     "beautifulsoup4>=4.12",
     "lxml>=5.2",
     "sqlalchemy>=2.0",

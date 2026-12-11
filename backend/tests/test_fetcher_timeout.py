@@ -1,17 +1,17 @@
 """The time limit covers the whole fetch, however the server spreads out the delay.
 
 Mocked responses arrive all at once, so these tests use a real server on this machine. The
-`slow_site` fixture lifts the address and port checks for it. Each slow server takes about
+`slow_site` fixture is one that counts as public. Each slow server takes about
 3 seconds unless the fetcher gives up first, and the limit is cut to half a second.
 """
 
 import contextlib
-import gzip
 import socket
 import struct
 import sys
 import threading
 import time
+import zlib
 
 import pytest
 
@@ -27,6 +27,7 @@ DRIP_PAUSE = 0.1
 
 PAGE = b"<!doctype html><html lang='en'><title>Hi</title><p>Hello</p></html>"
 OK = b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n"
+EMPTY_BLOCK = b"\x00\x00\x00\xff\xff"  # of compressed data, with more to follow
 REDIRECT = b"HTTP/1.1 302 Found\r\nLocation: /next\r\nConnection: close\r\n\r\n"
 
 
@@ -39,17 +40,13 @@ def drip(connection, piece):
 
 
 @pytest.fixture
-def slow_site(monkeypatch, dns, start_site):
-    site = start_site()
+def slow_site(monkeypatch, public_site):
     monkeypatch.setattr(fetcher, "TIMEOUT_SECONDS", LIMIT)
-    monkeypatch.setattr(fetcher, "ALLOWED_PORTS", {site.port})
-    monkeypatch.setattr(fetcher, "_is_internal", lambda address: False)
-    dns["slow.example.com"] = ["127.0.0.1"]
-    return site
+    return public_site
 
 
 def url_of(site, scheme="http"):
-    return f"{scheme}://slow.example.com:{site.port}/"
+    return site.url.replace("http", scheme, 1)
 
 
 def assert_gives_up_in_time(url):
@@ -104,13 +101,46 @@ def test_gives_up_on_interim_responses_that_never_end(slow_site):
 
 
 def test_gives_up_on_a_compressed_body_that_never_produces_a_page(slow_site):
-    # Empty gzip data decompresses to nothing, so the size limit never comes into it.
+    # Empty blocks unpack to nothing, so the size limit never comes into it.
+    packer = zlib.compressobj(wbits=31)
+    start = packer.flush(zlib.Z_FULL_FLUSH)
+
     def reply(connection, _request):
-        connection.sendall(OK + b"Content-Encoding: gzip\r\n\r\n")
-        drip(connection, gzip.compress(b""))
+        connection.sendall(OK + b"Content-Encoding: gzip\r\n\r\n" + start)
+        drip(connection, EMPTY_BLOCK)
 
     slow_site.reply = reply
     assert_gives_up_in_time(url_of(slow_site))
+
+
+def test_unpacking_counts_towards_the_limit(slow_site, monkeypatch):
+    # The whole page arrives at once, but unpacks in 32 pieces that take 0.1 s each.
+    real_unpack = fetcher._unpack
+
+    def slow_unpack(*args):
+        for piece in real_unpack(*args):
+            time.sleep(DRIP_PAUSE)
+            yield piece
+
+    monkeypatch.setattr(fetcher, "_unpack", slow_unpack)
+    body = zlib.compress(b" " * fetcher.MAX_BODY_BYTES)
+    head = OK + b"Content-Encoding: deflate\r\nContent-Length: %d\r\n\r\n" % len(body)
+    slow_site.reply = lambda connection, _: connection.sendall(head + body)
+    assert_gives_up_in_time(url_of(slow_site))
+
+
+def test_a_charset_that_takes_minutes_to_read_is_not_used(slow_site, monkeypatch):
+    # Python calls "punycode" a charset. It took over 4 minutes on a page of 2 MB, and the
+    # time limit can't interrupt it.
+    monkeypatch.setattr(fetcher, "TIMEOUT_SECONDS", 10)
+    body = b"b" * 500_000  # enough to take well over 10 seconds
+    head = b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=PunyCode\r\n"
+    head += b"Content-Length: %d\r\n\r\n" % len(body)
+    slow_site.reply = lambda connection, _: connection.sendall(head + body)
+
+    started = time.monotonic()
+    assert fetch(url_of(slow_site)).html == body.decode()
+    assert time.monotonic() - started < 5
 
 
 def test_gives_up_on_a_server_that_never_answers(slow_site):

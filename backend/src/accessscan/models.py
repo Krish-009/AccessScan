@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import enum
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, Field, computed_field, field_validator
+from pydantic import AfterValidator, BaseModel, Field, computed_field, field_validator
+
+from accessscan.privacy import public_url
 
 SNIPPET_MAX_CHARS = 200
 URL_MAX_CHARS = 2048
+
+# A report can't be made with anything else, whether from a scan or from the database (D55).
+PublicURL = Annotated[str, AfterValidator(public_url)]
 
 _UNDERSTANDING_BASE = "https://www.w3.org/WAI/WCAG22/Understanding"
 
@@ -69,7 +75,9 @@ class ScanReport(BaseModel):
     """Result of scanning one page. `id` is what shareable report links address."""
 
     id: str
-    url: str
+    url: PublicURL
+    query_hidden: bool = False
+    """The URL had a query string, so this may not be the only page at `url`."""
     host: str
     score: int = Field(ge=0, le=100)
     duration_ms: int = Field(ge=0)
@@ -89,7 +97,8 @@ class HistoryEntry(BaseModel):
     """One scan in a site's history: enough to plot it and to link to the full report."""
 
     id: str
-    url: str
+    url: PublicURL
+    query_hidden: bool = False
     score: int = Field(ge=0, le=100)
     created_at: datetime
 

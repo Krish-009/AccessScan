@@ -25,6 +25,7 @@ def save_report(session: Session, report: ScanReport) -> None:
             id=uuid.UUID(report.id),
             site_id=_site_id(session, report.host),
             url=report.url,
+            query_hidden=report.query_hidden,
             score=report.score,
             duration_ms=report.duration_ms,
             created_at=report.created_at,
@@ -63,6 +64,7 @@ def load_report(session: Session, scan_id: uuid.UUID) -> ScanReport | None:
     return ScanReport(
         id=str(row.id),
         url=row.url,
+        query_hidden=row.query_hidden,
         host=row.site.host,
         score=row.score,
         duration_ms=row.duration_ms,
@@ -90,7 +92,7 @@ def site_history(session: Session, host: str, limit: int) -> SiteHistory | None:
     if site_id is None:
         return None
     rows = session.execute(
-        select(ScanRow.id, ScanRow.url, ScanRow.score, ScanRow.created_at)
+        select(ScanRow.id, ScanRow.url, ScanRow.query_hidden, ScanRow.score, ScanRow.created_at)
         .where(ScanRow.site_id == site_id)
         .order_by(ScanRow.created_at.desc())
         .limit(limit)
@@ -98,7 +100,13 @@ def site_history(session: Session, host: str, limit: int) -> SiteHistory | None:
     return SiteHistory(
         host=host,
         scans=[
-            HistoryEntry(id=str(row.id), url=row.url, score=row.score, created_at=row.created_at)
+            HistoryEntry(
+                id=str(row.id),
+                url=row.url,
+                query_hidden=row.query_hidden,
+                score=row.score,
+                created_at=row.created_at,
+            )
             for row in rows
         ],
     )

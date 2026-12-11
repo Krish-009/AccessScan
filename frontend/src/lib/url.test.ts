@@ -81,9 +81,20 @@ describe("isWebUrl", () => {
 });
 
 describe("pageLabel", () => {
-  it("shows the path and query of an https page on the host", () => {
-    assert.equal(pageLabel("https://example.com/", "example.com"), "/");
-    assert.equal(pageLabel("https://example.com/a/b?c=1", "example.com"), "/a/b?c=1");
+  const label = (url: string, queryHidden = false) =>
+    pageLabel({ url, queryHidden }, "example.com");
+
+  it("shows the path of an https page on the host", () => {
+    assert.equal(label("https://example.com/"), "/");
+    assert.equal(label("https://example.com/a/b"), "/a/b");
+  });
+
+  it("says when a query string is hidden", () => {
+    assert.equal(label("https://example.com/item", true), "/item (query string hidden)");
+    assert.equal(
+      label("http://example.com/item", true),
+      "http://example.com/item (query string hidden)",
+    );
   });
 
   it("shows the whole URL when the origin is anything else", () => {
@@ -92,11 +103,11 @@ describe("pageLabel", () => {
       "https://example.com:8443/a",
       "https://www.example.com/a",
     ]) {
-      assert.equal(pageLabel(url, "example.com"), url);
+      assert.equal(label(url), url);
     }
   });
 
   it("shows a value that is not a URL as it is", () => {
-    assert.equal(pageLabel("not a url", "example.com"), "not a url");
+    assert.equal(label("not a url"), "not a url");
   });
 });

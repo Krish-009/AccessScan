@@ -67,7 +67,7 @@ The browser calls the API directly. A scan goes through these steps:
 
 | Path | What's there |
 | --- | --- |
-| `backend/src/accessscan/` | The API: `main.py` (routes), `fetcher.py`, `scanner.py`, `scoring.py`, `rules/` |
+| `backend/src/accessscan/` | The API: `main.py` (routes), `fetcher.py`, `scanner.py`, `scoring.py`, `privacy.py`, `rules/` |
 | `backend/migrations/` | Database schema (Alembic) |
 | `backend/scripts/` | The latency benchmark and the comparison with axe-core |
 | `frontend/src/app/` | Pages: home, report, site history |
@@ -167,7 +167,8 @@ forgery, or SSRF). The [fetcher](backend/src/accessscan/fetcher.py):
 - follows at most 5 redirects, and repeats every check on each one;
 - gives up after 10 seconds in total, so a deliberately slow server can't hold up a scan;
 - accepts only `text/html`, and stops at 2 MB, counting the bytes that arrive instead of trusting
-  the size the server claims.
+  the size the server claims. A compressed page is unpacked a little at a time and held to the same
+  limit, so a tiny file can't expand to fill the server's memory.
 
 **Showing untrusted HTML.** HTML from a scanned page is only ever displayed as text. If a bug ever
 broke that, a strict [Content-Security-Policy](frontend/src/lib/csp.ts) is the second line of
@@ -267,6 +268,8 @@ into Chrome and Edge) to check a whole page, or the
 
 - Pages behind a login, and sites that refuse automated visitors (Wikipedia answers 403).
 - Pages over 2 MB, and pages served as XHTML instead of `text/html`.
+- Pages from a server that insists on Brotli or Zstandard compression. AccessScan asks for none, and
+  accepts gzip or deflate.
 
 ### False alarms and misses
 
@@ -286,8 +289,18 @@ those videos are flagged.
 ### Privacy
 
 **Reports are public.** Anyone can look up a site's history, which links to every report for that
-site, and each report shows the full URL that was scanned. Don't scan a URL with something secret
-in it, such as a password-reset token.
+site. So don't scan a private link.
+
+AccessScan [hides what it can recognize](backend/src/accessscan/privacy.py):
+
+- **Everything after the "?" in a URL,** which can hold a secret such as a password-reset token. It
+  goes to the site being scanned and nowhere else: not into the database, a log or an error
+  message. Reports and histories say when something was hidden.
+- **Private parts of a report's HTML snippets:** what's after the "?" in any URL, what's already
+  filled in on a form, and values of eight characters or more that the page repeats from its own URL.
+
+It can't recognize a secret anywhere else in a URL, because `/reset/abc123` looks like any other path.
+Nor can it recognize personal details in the text of a page.
 
 ### Security gaps
 

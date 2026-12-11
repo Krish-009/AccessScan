@@ -21,7 +21,10 @@ export interface Issue {
 
 export interface ScanReport {
   id: string;
+  /** Without its query string, which can hold a secret: reports are public (D55). */
   url: string;
+  /** The scanned URL had a query string, so this may not be the only page at `url`. */
+  queryHidden: boolean;
   host: string;
   /** 0–100. */
   score: number;
@@ -35,6 +38,7 @@ export interface ScanReport {
 export interface HistoryEntry {
   id: string;
   url: string;
+  queryHidden: boolean;
   /** 0–100. */
   score: number;
   /** ISO 8601 timestamp. */

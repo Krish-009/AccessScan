@@ -7,18 +7,22 @@ test can reach the database in DATABASE_URL.
 """
 
 import contextlib
+import functools
 import ipaddress
 import os
 import socket
 import threading
 from pathlib import Path
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
+from sqlalchemy import make_url
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from accessscan import fetcher
 from accessscan.cache import ScanCache
 from accessscan.db import Base, get_session, make_engine, normalise_url
 from accessscan.main import app, get_rate_limiter, get_scan_cache, settings
@@ -58,7 +62,10 @@ def _migrated_engine(alembic_config):
     """
     url = os.environ.get(TEST_DATABASE_URL_ENV)
     if url:
-        engine = make_engine(normalise_url(url))
+        server = make_url(normalise_url(url))
+        # Looked up now, because `dns` would make it fail in any test that opens a connection.
+        server = server.update_query_dict({"hostaddr": socket.gethostbyname(server.host)})
+        engine = make_engine(server)
     else:
         # StaticPool keeps one connection, which is the in-memory database itself.
         # check_same_thread=False, because FastAPI runs the handlers on worker threads.
@@ -207,6 +214,14 @@ def dns(monkeypatch):
     return fake
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _reuse_tls_settings():
+    """Load the list of trusted certificates once, and not for each of hundreds of fetches."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(httpx, "create_ssl_context", functools.cache(httpx.create_ssl_context))
+        yield
+
+
 class LocalSite:
     """A web server on this machine, for tests that need real connections.
 
@@ -255,3 +270,18 @@ def start_site():
     yield _start
     for site in sites:
         site.close()
+
+
+@pytest.fixture
+def public_site(monkeypatch, dns, start_site):
+    """A `LocalSite` that the fetcher takes for a public one, at `public_site.url`.
+
+    It lifts the address and port checks. Where the checks themselves are being tested, see
+    `internet` in test_fetcher_addresses.py instead.
+    """
+    site = start_site()
+    monkeypatch.setattr(fetcher, "ALLOWED_PORTS", {site.port})
+    monkeypatch.setattr(fetcher, "_is_internal", lambda address: False)
+    dns["site.example.com"] = ["127.0.0.1"]
+    site.url = f"http://site.example.com:{site.port}/"
+    return site

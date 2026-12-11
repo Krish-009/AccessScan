@@ -11,9 +11,12 @@ import re
 from collections.abc import Callable, Iterator
 from html import escape
 
-from bs4 import BeautifulSoup, Tag
+from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4.dammit import EntitySubstitution
+from bs4.formatter import HTMLFormatter
 
 from accessscan.models import Issue
+from accessscan.privacy import HIDDEN, public_attribute, public_markup
 
 RuleFn = Callable[[BeautifulSoup], Iterator[Issue]]
 
@@ -130,9 +133,26 @@ def strip_edge_punctuation(text: str) -> str:
     return _EDGE_PUNCTUATION.sub("", text.lower())
 
 
+class _PublicFormatter(HTMLFormatter):
+    """Writes HTML as `str(element)` does, without what a public report must not show (D55)."""
+
+    def attributes(self, tag: Tag) -> list[tuple[str, object]]:
+        return [(name, public_attribute(name, value)) for name, value in super().attributes(tag)]
+
+    def substitute(self, ns: str) -> str:
+        # The text in a <textarea> is what its `value` would be, if it had one.
+        in_a_tag = isinstance(ns, NavigableString) and ns.parent is not None
+        if in_a_tag and ns.parent.name == "textarea" and ns.strip():
+            return HIDDEN
+        return super().substitute(ns)
+
+
+_PUBLIC = _PublicFormatter(entity_substitution=EntitySubstitution.substitute_xml)
+
+
 def snippet_of(element: Tag) -> str:
-    """The offending markup. `Issue` truncates it to 200 characters."""
-    return str(element)
+    """The offending markup, as a public report may show it. `Issue` cuts it to 200 characters."""
+    return public_markup(element.decode(formatter=_PUBLIC))
 
 
 def opening_tag_of(element: Tag) -> str:
@@ -143,9 +163,10 @@ def opening_tag_of(element: Tag) -> str:
     """
     attributes = []
     for name, value in element.attrs.items():
-        text = " ".join(value) if isinstance(value, list) else value
+        shown = public_attribute(name, value)
+        text = " ".join(shown) if isinstance(shown, list) else shown
         attributes.append(f' {name}="{escape(text, quote=True)}"')
-    return f"<{element.name}{''.join(attributes)}>"
+    return public_markup(f"<{element.name}{''.join(attributes)}>")
 
 
 def page_root(soup: BeautifulSoup) -> Tag | None:

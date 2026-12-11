@@ -71,6 +71,12 @@ export function ReportView({ report, focusHeading }: { report: ScanReport; focus
             report.url
           )}
         </p>
+        {report.queryHidden && (
+          <p className="text-sm text-slate-600">
+            The scanned address had a query string (the part after a “?”). It’s hidden because
+            reports are public, so this link may open a different page.
+          </p>
+        )}
         <p className="text-sm text-slate-600">
           Scanned <time dateTime={report.createdAt}>{formatTimestamp(report.createdAt)}</time>{" "}
           in {formatDuration(report.durationMs)}

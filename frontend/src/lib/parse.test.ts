@@ -10,6 +10,7 @@ describe("parseReport", () => {
     assert.deepEqual(report, {
       id: "3f1c9a52-8d0e-4f43-9a6b-2c5d7e8f9a01",
       url: "https://example.com/",
+      queryHidden: false,
       host: "example.com",
       score: 72,
       durationMs: 431,
@@ -26,6 +27,10 @@ describe("parseReport", () => {
         },
       ],
     });
+  });
+
+  it("keeps the mark of a hidden query string", () => {
+    assert.equal(parseReport(apiReport({ query_hidden: true })).queryHidden, true);
   });
 
   it("accepts a report with no issues", () => {
@@ -56,6 +61,8 @@ describe("parseReport", () => {
     ["a non-object body", ["not", "a", "report"]],
     ["null", null],
     ["a missing id", apiReport({ id: undefined })],
+    ["a missing query_hidden", apiReport({ query_hidden: undefined })],
+    ["a query_hidden sent as a string", apiReport({ query_hidden: "false" })],
     ["a score above 100", apiReport({ score: 101 })],
     ["a negative score", apiReport({ score: -1 })],
     ["a fractional score", apiReport({ score: 72.5 })],
@@ -82,12 +89,14 @@ describe("parseHistory", () => {
         {
           id: "3f1c9a52-8d0e-4f43-9a6b-2c5d7e8f9a01",
           url: "https://example.com/",
+          queryHidden: false,
           score: 72,
           createdAt: "2026-12-02T21:00:00Z",
         },
         {
           id: "0b7e4d21-5c3a-4e8f-b1d2-9a6c8e0f1234",
           url: "https://example.com/about",
+          queryHidden: true,
           score: 58,
           createdAt: "2026-11-30T09:15:00Z",
         },
@@ -105,6 +114,7 @@ describe("parseHistory", () => {
     assert.deepEqual(Object.keys(parseHistory(body).scans[0] ?? {}), [
       "id",
       "url",
+      "queryHidden",
       "score",
       "createdAt",
     ]);
@@ -118,6 +128,10 @@ describe("parseHistory", () => {
     ["an entry that is not an object", apiHistory({ scans: ["3f1c9a52"] })],
     ["an entry without an id", apiHistory({ scans: [apiHistoryEntry({ id: undefined })] })],
     ["an entry without a URL", apiHistory({ scans: [apiHistoryEntry({ url: null })] })],
+    [
+      "an entry without query_hidden",
+      apiHistory({ scans: [apiHistoryEntry({ query_hidden: undefined })] }),
+    ],
     ["a score above 100", apiHistory({ scans: [apiHistoryEntry({ score: 101 })] })],
     ["a fractional score", apiHistory({ scans: [apiHistoryEntry({ score: 58.5 })] })],
     [

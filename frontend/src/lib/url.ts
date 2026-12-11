@@ -45,16 +45,18 @@ export function isWebUrl(url: string): boolean {
 }
 
 /**
- * A scanned page's address where the host is already on screen: just the path and query
- * when the origin is plain `https://{host}`, otherwise the whole URL, so that an http://
- * page or another port is never shown as if it were the https one.
+ * A scanned page's address where the host is already on screen: just the path when the
+ * origin is plain `https://{host}`, otherwise the whole URL, so that an http:// page or
+ * another port is never shown as if it were the https one. It says when a query string was
+ * hidden, so that /item?id=1 and /item?id=2 don't look like one page (D55).
  */
-export function pageLabel(url: string, host: string): string {
+export function pageLabel(page: { url: string; queryHidden: boolean }, host: string): string {
+  let label = page.url;
   try {
-    const parsed = new URL(url);
-    if (parsed.origin === `https://${host}`) return `${parsed.pathname}${parsed.search}`;
+    const parsed = new URL(page.url);
+    if (parsed.origin === `https://${host}`) label = parsed.pathname;
   } catch {
     // Not a URL at all: show it as the API sent it.
   }
-  return url;
+  return page.queryHidden ? `${label} (query string hidden)` : label;
 }
