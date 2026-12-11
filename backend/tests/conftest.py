@@ -6,9 +6,11 @@ With `_app_database` (autouse), the app talks to the test database in every test
 test can reach the database in DATABASE_URL.
 """
 
+import contextlib
 import ipaddress
 import os
 import socket
+import threading
 from pathlib import Path
 
 import pytest
@@ -162,19 +164,31 @@ def fixture_html():
     return _read
 
 
-@pytest.fixture
-def dns(monkeypatch):
-    """Fake `socket.getaddrinfo`. Tests populate it as `dns["host"] = ["1.2.3.4"]`."""
-    table: dict[str, list[str]] = {}
+class FakeDns(dict):
+    """The answers to DNS lookups: `dns["example.com"] = ["93.184.216.34"]`.
 
-    def fake_getaddrinfo(host, port, *_args, **_kwargs):
+    Any other name fails. For a name whose answer changes, give a function that returns the
+    list; it is called for each lookup.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.lookups = []
+        """The names looked up so far, in order."""
+
+    def getaddrinfo(self, host, port, *_args, **_kwargs):
+        if isinstance(host, str):
+            # As the real one does. These rules (IDNA 2003) aren't the HTTP library's (D53).
+            host = host.encode("idna")
+        name = host.decode("ascii")
         try:
-            literal = ipaddress.ip_address(host)
+            addresses = [str(ipaddress.ip_address(name))]
         except ValueError:
-            literal = None
-        addresses = [str(literal)] if literal is not None else table.get(host, [])
+            self.lookups.append(name)
+            answer = self.get(name, [])
+            addresses = answer() if callable(answer) else answer
         if not addresses:
-            raise socket.gaierror(socket.EAI_NONAME, f"Name or service not known: {host}")
+            raise socket.gaierror(socket.EAI_NONAME, f"Name or service not known: {name}")
         infos = []
         for text in addresses:
             address = ipaddress.ip_address(text)
@@ -184,5 +198,60 @@ def dns(monkeypatch):
                 infos.append((socket.AF_INET, socket.SOCK_STREAM, 6, "", (text, port)))
         return infos
 
-    monkeypatch.setattr(socket, "getaddrinfo", fake_getaddrinfo)
-    return table
+
+@pytest.fixture
+def dns(monkeypatch):
+    """Fake `socket.getaddrinfo`. Tests populate it as `dns["host"] = ["1.2.3.4"]`."""
+    fake = FakeDns()
+    monkeypatch.setattr(socket, "getaddrinfo", fake.getaddrinfo)
+    return fake
+
+
+class LocalSite:
+    """A web server on this machine, for tests that need real connections.
+
+    Each connection runs `reply(connection, request)`.
+    """
+
+    def __init__(self):
+        self.reply = lambda connection, request: None
+        self.requests: list[bytes] = []
+        self.dropped = threading.Event()
+        """Set once the fetcher has closed a connection."""
+        self._listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self._listener.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def close(self):
+        self._listener.close()
+
+    def _accept(self):
+        with contextlib.suppress(OSError):  # raised when the listener closes
+            while True:
+                connection, _ = self._listener.accept()
+                threading.Thread(target=self._serve, args=(connection,), daemon=True).start()
+
+    def _serve(self, connection):
+        with connection, contextlib.suppress(OSError):
+            request = connection.recv(65536)
+            self.requests.append(request)
+            self.reply(connection, request)
+            connection.settimeout(5)
+            with contextlib.suppress(ConnectionError):
+                while connection.recv(65536):
+                    pass
+            self.dropped.set()
+
+
+@pytest.fixture
+def start_site():
+    """Start a `LocalSite`. Every one is closed when the test ends."""
+    sites = []
+
+    def _start():
+        sites.append(LocalSite())
+        return sites[-1]
+
+    yield _start
+    for site in sites:
+        site.close()

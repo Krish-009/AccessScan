@@ -46,7 +46,7 @@ DEFAULT_ROUNDS = 5
 # Seconds before each request that makes the API fetch a page, so no site sees a burst.
 # Cache hits never reach the site, so they go back to back.
 DEFAULT_PAUSE = 1.0
-# The fetcher may follow 5 redirects with a 10 s timeout on each (D10); this is a backstop.
+# The fetcher gives up after 10 s (D51); this is a backstop.
 REQUEST_TIMEOUT = 90.0
 
 

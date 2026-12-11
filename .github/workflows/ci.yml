@@ -164,6 +164,12 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Content-Security-Policy of the built app
+        # A page that stopped rendering per request would lose its script nonces, and the
+        # browser would run nothing on it (D48).
+        run: |
+          npm start -- --port 3100 &
+          npm run check:csp -- http://localhost:3100
       - name: npm audit (what the app ships)
         run: npm audit --omit=dev
       - name: npm audit (everything installed, dev tools included)

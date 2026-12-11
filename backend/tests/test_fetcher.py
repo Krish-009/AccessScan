@@ -114,6 +114,10 @@ def test_blocks_a_url_with_no_usable_host(dns, url):
         ("https://multicast.example.com/", "224.0.0.1"),
         ("https://v6private.example.com/", "fd00::1"),
         ("https://v6linklocal.example.com/", "fe80::1"),
+        # Not public, but Python doesn't count either as private: the range carriers and cloud
+        # networks use internally (100.64.0.0/10), and IPv6's old "site-local" range.
+        ("https://shared.example.com/", "100.64.0.1"),
+        ("https://v6sitelocal.example.com/", "fec0::1"),
         # 6to4 (2002::/16) embeds 127.0.0.1 in the next 32 bits.
         ("https://sixtofour.example.com/", "2002:7f00:1::"),
         # Teredo (2001::/32) embeds the client IPv4 inverted in the last 32 bits;
